@@ -1,11 +1,14 @@
 package com.docusnap.studio
 
+import android.app.Activity
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
@@ -20,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.docusnap.studio.core.loadBitmap
 import com.docusnap.studio.scan.rememberScanner
 import com.docusnap.studio.ui.CropScreen
+import com.docusnap.studio.ui.HomeScreen
 import com.docusnap.studio.ui.StudioScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -29,17 +33,51 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val prefs = getSharedPreferences("eprint_prefs", Context.MODE_PRIVATE)
         setContent {
-            val colors = if (isSystemInDarkTheme())
-                darkColorScheme(background = Color(0xFF0A0F1F), surface = Color(0xFF0A0F1F))
-            else lightColorScheme(background = Color(0xFFF8FAFC), surface = Color(0xFFF8FAFC))
-            MaterialTheme(colors) { App() }
+            val sysDark = isSystemInDarkTheme()
+            var isDark by remember {
+                mutableStateOf(if (prefs.contains("dark_mode")) prefs.getBoolean("dark_mode", sysDark) else sysDark)
+            }
+            val colors = if (isDark) {
+                darkColorScheme(
+                    primary = Color(0xFF2DD4BF),
+                    onPrimary = Color(0xFF042F2E),
+                    background = Color(0xFF0A141D),
+                    surface = Color(0xFF13202E),
+                    surfaceVariant = Color(0xFF1B2B3A),
+                    onBackground = Color(0xFFF1F5F9),
+                    onSurface = Color(0xFFF1F5F9)
+                )
+            } else {
+                lightColorScheme(
+                    primary = Color(0xFF0F766E),
+                    onPrimary = Color.White,
+                    background = Color(0xFFF4F7F9),
+                    surface = Color.White,
+                    surfaceVariant = Color(0xFFE6EEF1),
+                    onBackground = Color(0xFF0F172A),
+                    onSurface = Color(0xFF0F172A)
+                )
+            }
+            MaterialTheme(colors) {
+                App(
+                    isDark = isDark,
+                    onToggleTheme = {
+                        isDark = !isDark
+                        prefs.edit().putBoolean("dark_mode", isDark).apply()
+                    }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun App() {
+private fun App(
+    isDark: Boolean,
+    onToggleTheme: () -> Unit
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val holder = rememberSaveableStateHolder()
@@ -47,8 +85,10 @@ private fun App() {
     val cards = remember {
         mutableStateListOf<Bitmap?>(*Array(2) { BitmapFactory.decodeFile(draft(it).path) })
     }
+    var activeTool by rememberSaveable { mutableStateOf("home") } // "home" or "id_card_a4"
     var slot by rememberSaveable { mutableIntStateOf(0) }
     var cropping by remember { mutableStateOf<Bitmap?>(null) }
+    var lastBackPress by remember { mutableLongStateOf(0L) }
 
     fun put(i: Int, b: Bitmap) {
         cards[i] = b
@@ -70,14 +110,38 @@ private fun App() {
         if (uri != null) open(uri) { cropping = it }
     }
 
+    // Double-back-to-exit guard on Home screen
+    BackHandler(enabled = activeTool == "home" && cropping == null) {
+        val now = System.currentTimeMillis()
+        if (now - lastBackPress < 2000L) {
+            (ctx as? Activity)?.finish()
+        } else {
+            lastBackPress = now
+            Toast.makeText(ctx, "Press back again to exit", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val source = cropping
-    if (source != null) {
-        CropScreen(source, onCancel = { cropping = null }, onAuto = scan, onDone = { put(slot, it) })
-    } else {
-        holder.SaveableStateProvider("studio") { StudioScreen(
-            cards,
-            onPick = { slot = it; picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
-            onScan = { slot = it; scan() },
-        ) }
+    when {
+        source != null -> {
+            CropScreen(source, onCancel = { cropping = null }, onAuto = scan, onDone = { put(slot, it) })
+        }
+        activeTool == "id_card_a4" -> {
+            holder.SaveableStateProvider("studio") {
+                StudioScreen(
+                    cards = cards,
+                    onPick = { slot = it; picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                    onScan = { slot = it; scan() },
+                    onBack = { activeTool = "home" }
+                )
+            }
+        }
+        else -> {
+            HomeScreen(
+                isDark = isDark,
+                onToggleTheme = onToggleTheme,
+                onOpenTool = { id -> activeTool = id }
+            )
+        }
     }
 }

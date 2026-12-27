@@ -2,6 +2,7 @@ package com.docusnap.studio.ui
 
 import android.graphics.Bitmap
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -9,6 +10,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,12 +35,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> Unit) {
+fun StudioScreen(
+    cards: List<Bitmap?>,
+    onPick: (Int) -> Unit,
+    onScan: (Int) -> Unit,
+    onBack: () -> Unit = {}
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var copies by rememberSaveable { mutableIntStateOf(1) }
     var cut by rememberSaveable { mutableStateOf(true) }
+    var largeFill by rememberSaveable { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var full by remember { mutableStateOf(false) }
@@ -46,16 +54,20 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
     var busy by remember { mutableStateOf(false) }
     val ready = cards.any { it != null }
     val colors = MaterialTheme.colorScheme
+    BackHandler(onBack = onBack)
 
     fun export(pdf: Boolean) {
-        val snapshot = cards.toList(); val n = copies; val lines = cut
+        val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill
         busy = true
         scope.launch {
             val message = try {
                 withContext(Dispatchers.IO) {
-                    save(ctx, pdf) { if (pdf) writePdf(it, snapshot, n, lines) else writeJpg(it, snapshot, n, lines) }
+                    save(ctx, pdf) {
+                        if (pdf) writePdf(it, snapshot, n, lines, fill)
+                        else writeJpg(it, snapshot, n, lines, fill)
+                    }
                 }
-                if (pdf) "Saved to Download/DocuSnap" else "Saved to Pictures/DocuSnap"
+                if (pdf) "Saved to Download/Eprint" else "Saved to Pictures/Eprint"
             } catch (e: Exception) { "Could not save. Check free storage and try again." }
             busy = false
             Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
@@ -76,23 +88,40 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
         }
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF151B2E)).clipToBounds()) {
+            Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0B2222)).clipToBounds()) {
                 Canvas(Modifier.fillMaxSize().pointerInput(move) {
                     if (move) detectDragGestures { change, d -> change.consume(); pan += d }
                 }) {
                     val step = 24.dp.toPx()
                     var x = 0f
-                    while (x < size.width) { drawLine(Color(0x18FFFFFF), Offset(x, 0f), Offset(x, size.height)); x += step }
+                    while (x < size.width) { drawLine(Color(0x16FFFFFF), Offset(x, 0f), Offset(x, size.height)); x += step }
                     var y = 0f
-                    while (y < size.height) { drawLine(Color(0x18FFFFFF), Offset(0f, y), Offset(size.width, y)); y += step }
+                    while (y < size.height) { drawLine(Color(0x16FFFFFF), Offset(0f, y), Offset(size.width, y)); y += step }
                     val s = minOf(size.width / A4W, size.height / A4H) * .86f * zoom
                     drawIntoCanvas {
                         val c = it.nativeCanvas
                         c.save()
                         c.translate((size.width - A4W * s) / 2 + pan.x, (size.height - A4H * s) / 2 + pan.y)
                         c.scale(s, s)
-                        drawSheet(c, cards, copies, cut)
+                        drawSheet(c, cards, copies, cut, largeFill)
                         c.restore()
+                    }
+                }
+                // Compact floating Back + Tool label pill at top-left
+                Surface(
+                    onClick = onBack,
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xCC0F172A),
+                    border = BorderStroke(1.dp, Color(0xFF334155)),
+                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text("ID Card A4 Print", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 // Crisp boxed floating preview toolbar
@@ -128,7 +157,7 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
                                 color = colors.surfaceVariant.copy(alpha = 0.45f),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (hasCard) Color(0xFF22C55E).copy(alpha = 0.7f) else colors.outline.copy(alpha = 0.45f)
+                                    if (hasCard) Color(0xFF10B981).copy(alpha = 0.75f) else colors.outline.copy(alpha = 0.45f)
                                 ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -155,13 +184,13 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
                                         }
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
-                                            color = if (hasCard) Color(0xFF16A34A).copy(alpha = 0.18f) else colors.outline.copy(alpha = 0.16f)
+                                            color = if (hasCard) Color(0xFF10B981).copy(alpha = 0.18f) else colors.outline.copy(alpha = 0.16f)
                                         ) {
                                             Text(
                                                 text = if (hasCard) "Added ✓" else "Empty",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (hasCard) Color(0xFF22C55E) else colors.onSurfaceVariant,
+                                                color = if (hasCard) Color(0xFF10B981) else colors.onSurfaceVariant,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                             )
                                         }
@@ -173,26 +202,26 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
                                         Button(
                                             onClick = { onPick(i) },
                                             shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = Color(0xFF4F46E5),
+                                                containerColor = Color(0xFF0F766E),
                                                 contentColor = Color.White
                                             ),
-                                            modifier = Modifier.weight(1.25f)
+                                            modifier = Modifier.weight(1.15f)
                                         ) {
-                                            Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(17.dp))
+                                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Gallery Crop", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Add Gallery", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         OutlinedButton(
                                             onClick = { onScan(i) },
                                             shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                            border = BorderStroke(1.5.dp, Color(0xFF38BDF8)),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF38BDF8)),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
+                                            border = BorderStroke(1.5.dp, Color(0xFF06B6D4)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF06B6D4)),
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(17.dp))
+                                            Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(6.dp))
                                             Text("Auto Scan", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
@@ -212,7 +241,8 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                "A4 • 300 DPI • Card Size 85.6 × 54 mm",
+                                if (largeFill) "A4 • 300 DPI • Large Print (Tight Margins)"
+                                else "A4 • 300 DPI • Exact Card Size (85.6 × 54 mm)",
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.onSurfaceVariant
                             )
@@ -223,8 +253,8 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
                                     Surface(
                                         onClick = { copies = n },
                                         shape = RoundedCornerShape(10.dp),
-                                        color = if (selected) Color(0xFF4F46E5) else colors.surface,
-                                        border = BorderStroke(1.5.dp, if (selected) Color(0xFF818CF8) else colors.outline.copy(alpha = 0.5f)),
+                                        color = if (selected) Color(0xFF0F766E) else colors.surface,
+                                        border = BorderStroke(1.5.dp, if (selected) Color(0xFF2DD4BF) else colors.outline.copy(alpha = 0.5f)),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Box(
@@ -243,24 +273,61 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
                             }
                         }
                     }
-                    else -> Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = colors.surfaceVariant.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Default.ContentCut, contentDescription = null, tint = colors.primary, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                "Dashed Cutting Lines",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Switch(cut, { cut = it })
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("Card Size on A4", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(false to "Exact 85.6×54mm", true to "Large (Tight Margins)").forEach { (isLarge, label) ->
+                                        val selected = largeFill == isLarge
+                                        Surface(
+                                            onClick = { largeFill = isLarge },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (selected) Color(0xFF0F766E) else colors.surface,
+                                            border = BorderStroke(1.2.dp, if (selected) Color(0xFF2DD4BF) else colors.outline.copy(alpha = 0.45f)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (selected) Color.White else colors.onSurface,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.ContentCut, contentDescription = null, tint = colors.primary, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    "Dashed Cutting Lines",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(cut, { cut = it })
+                            }
                         }
                     }
                 }
@@ -273,6 +340,7 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
                         onClick = { export(true) },
                         enabled = ready && !busy,
                         shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E), contentColor = Color.White),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp),
                         modifier = Modifier.weight(1.25f)
                     ) {
@@ -284,7 +352,7 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
                         onClick = { export(false) },
                         enabled = ready && !busy,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.2.dp, if (ready && !busy) colors.primary else colors.outline.copy(alpha = 0.35f)),
+                        border = BorderStroke(1.2.dp, if (ready && !busy) Color(0xFF0F766E) else colors.outline.copy(alpha = 0.35f)),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -294,12 +362,12 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
                     }
                     OutlinedButton(
                         onClick = {
-                            val snapshot = cards.toList(); val n = copies; val lines = cut
-                            printPdf(ctx) { writePdf(it, snapshot, n, lines) }
+                            val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill
+                            printPdf(ctx) { writePdf(it, snapshot, n, lines, fill) }
                         },
                         enabled = ready,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.2.dp, if (ready) colors.primary else colors.outline.copy(alpha = 0.35f)),
+                        border = BorderStroke(1.2.dp, if (ready) Color(0xFF0F766E) else colors.outline.copy(alpha = 0.35f)),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -323,8 +391,8 @@ private fun MiniBoxButton(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(9.dp),
-        color = if (active) Color(0xFF4F46E5) else Color(0xFF1E293B),
-        border = BorderStroke(1.dp, if (active) Color(0xFF818CF8) else Color(0xFF334155))
+        color = if (active) Color(0xFF0F766E) else Color(0xFF1E293B),
+        border = BorderStroke(1.dp, if (active) Color(0xFF2DD4BF) else Color(0xFF334155))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),

@@ -114,28 +114,31 @@ fun CropScreen(source: Bitmap, onCancel: () -> Unit, onAuto: () -> Unit, onDone:
                 border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.35f))
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CropBoxButton("Cancel", Icons.Default.Close, enabled = true, onClick = onCancel)
+                    CropBoxButton("Cancel", Icons.Default.Close, enabled = true, modifier = Modifier.weight(1f), onClick = onCancel)
                     CropBoxButton(
                         "Undo",
                         Icons.AutoMirrored.Filled.Undo,
                         enabled = history.isNotEmpty(),
+                        modifier = Modifier.weight(0.95f),
                         onClick = { corners = history.last(); history = history.dropLast(1) }
                     )
-                    CropBoxButton("Auto Scan", Icons.Default.DocumentScanner, enabled = true, onClick = onAuto)
+                    CropBoxButton("Auto", Icons.Default.DocumentScanner, enabled = true, modifier = Modifier.weight(0.95f), onClick = onAuto)
                     CropBoxButton(
                         filters[filter].first,
                         Icons.Default.Tune,
                         enabled = true,
+                        modifier = Modifier.weight(1.05f),
                         onClick = { filter = (filter + 1) % filters.size }
                     )
                     CropBoxButton(
                         "Rotate",
                         Icons.Default.RotateRight,
                         enabled = true,
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             val h = img.height.toFloat()
                             val r = corners.map { Offset(h - it.y, it.x) }
@@ -148,8 +151,9 @@ fun CropScreen(source: Bitmap, onCancel: () -> Unit, onAuto: () -> Unit, onDone:
                     Button(
                         enabled = !busy,
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5), contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E), contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 12.dp),
+                        modifier = Modifier.weight(1.25f),
                         onClick = {
                             if (!isConvex(corners)) {
                                 Toast.makeText(ctx, "Corners are crossed. Drag them into a box shape.", Toast.LENGTH_SHORT).show()
@@ -159,9 +163,9 @@ fun CropScreen(source: Bitmap, onCancel: () -> Unit, onAuto: () -> Unit, onDone:
                             }
                         }
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Done", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Done", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                     }
                 }
             }
@@ -197,7 +201,7 @@ fun CropScreen(source: Bitmap, onCancel: () -> Unit, onAuto: () -> Unit, onDone:
             val quad = Path().apply {
                 moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; close()
             }
-            val accent = if (isConvex(corners)) Color(0xFF4F46E5) else Color.Red
+            val accent = if (isConvex(corners)) Color(0xFF0F766E) else Color.Red
             drawPath(quad, accent, style = Stroke(2.dp.toPx()))
             pts.forEach { drawCircle(Color.White, 11.dp.toPx(), it); drawCircle(accent, 8.dp.toPx(), it) }
 
@@ -228,30 +232,32 @@ private fun CropBoxButton(
     label: String,
     icon: ImageVector,
     enabled: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(11.dp),
         color = if (enabled) colors.surface else colors.surface.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, if (enabled) colors.outline.copy(alpha = 0.55f) else colors.outline.copy(alpha = 0.25f))
+        border = BorderStroke(1.dp, if (enabled) colors.outline.copy(alpha = 0.55f) else colors.outline.copy(alpha = 0.25f)),
+        modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.35f),
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(18.dp)
             )
             Spacer(Modifier.height(2.dp))
             Text(
                 text = label,
-                fontSize = 10.5.sp,
+                fontSize = 9.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.35f),
                 maxLines = 1
