@@ -2,12 +2,12 @@ package com.docusnap.studio.ui
 
 import android.graphics.Bitmap
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -20,9 +20,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.docusnap.studio.core.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -41,6 +45,7 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
     var move by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val ready = cards.any { it != null }
+    val colors = MaterialTheme.colorScheme
 
     fun export(pdf: Boolean) {
         val snapshot = cards.toList(); val n = copies; val lines = cut
@@ -61,7 +66,12 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
         NavigationBar {
             listOf("Upload" to Icons.Default.Upload, "Sheet" to Icons.Default.Description, "Layout" to Icons.Default.GridView)
                 .forEachIndexed { i, (name, icon) ->
-                    NavigationBarItem(tab == i, { tab = i; full = false }, { Icon(icon, null) }, label = { Text(name) })
+                    NavigationBarItem(
+                        selected = tab == i,
+                        onClick = { tab = i; full = false },
+                        icon = { Icon(icon, null) },
+                        label = { Text(name, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Medium) }
+                    )
                 }
         }
     }) { pad ->
@@ -85,45 +95,244 @@ fun StudioScreen(cards: List<Bitmap?>, onPick: (Int) -> Unit, onScan: (Int) -> U
                         c.restore()
                     }
                 }
-                Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp), shape = MaterialTheme.shapes.large) {
-                    Row {
-                        TextButton({ zoom = (zoom / 1.25f).coerceAtLeast(.5f) }) { Text("Zoom −") }
-                        TextButton({ zoom = 1f; pan = Offset.Zero }) { Text("Fit") }
-                        TextButton({ zoom = (zoom * 1.25f).coerceAtMost(6f) }) { Text("+") }
-                        TextButton({ full = !full }) { Text("Full") }
-                        TextButton({ move = !move }) { Text(if (move) "Move ✓" else "Move") }
+                // Crisp boxed floating preview toolbar
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xE60F172A),
+                    border = BorderStroke(1.dp, Color(0xFF334155))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MiniBoxButton("−", Icons.Default.ZoomOut, active = false) { zoom = (zoom / 1.25f).coerceAtLeast(.5f) }
+                        MiniBoxButton("Fit", Icons.Default.FitScreen, active = false) { zoom = 1f; pan = Offset.Zero }
+                        MiniBoxButton("+", Icons.Default.ZoomIn, active = false) { zoom = (zoom * 1.25f).coerceAtMost(6f) }
+                        MiniBoxButton("Full", if (full) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, active = full) { full = !full }
+                        MiniBoxButton("Move", Icons.Default.OpenWith, active = move) { move = !move }
                     }
                 }
             }
-            if (!full) Column(Modifier.padding(12.dp)) {
+            if (!full) Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 when (tab) {
-                    0 -> listOf("Front", "Back").forEachIndexed { i, side ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (cards[i] != null) "$side ✓" else side, Modifier.weight(1f))
-                            TextButton({ onPick(i) }) { Text("Gallery + 4-corner crop") }
-                            TextButton({ onScan(i) }) { Text("Auto scan") }
+                    0 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Front", "Back").forEachIndexed { i, side ->
+                            val hasCard = cards[i] != null
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = colors.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (hasCard) Color(0xFF22C55E).copy(alpha = 0.7f) else colors.outline.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Icon(
+                                                imageVector = if (i == 0) Icons.Default.CreditCard else Icons.Default.Badge,
+                                                contentDescription = null,
+                                                tint = colors.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "$side Card",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (hasCard) Color(0xFF16A34A).copy(alpha = 0.18f) else colors.outline.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = if (hasCard) "Added ✓" else "Empty",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (hasCard) Color(0xFF22C55E) else colors.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { onPick(i) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFF4F46E5),
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier.weight(1.25f)
+                                        ) {
+                                            Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(17.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Gallery Crop", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onScan(i) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                            border = BorderStroke(1.5.dp, Color(0xFF38BDF8)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF38BDF8)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(17.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Auto Scan", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                    1 -> {
-                        Text("A4, 300 DPI. Card size 85.6 × 54 mm. Copies per sheet:")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            (1..4).forEach { n -> FilterChip(copies == n, { copies = n }, { Text("$n") }) }
+                    1 -> Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                "A4 • 300 DPI • Card Size 85.6 × 54 mm",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.onSurfaceVariant
+                            )
+                            Text("Copies per Sheet", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                (1..4).forEach { n ->
+                                    val selected = copies == n
+                                    Surface(
+                                        onClick = { copies = n },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) Color(0xFF4F46E5) else colors.surface,
+                                        border = BorderStroke(1.5.dp, if (selected) Color(0xFF818CF8) else colors.outline.copy(alpha = 0.5f)),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(vertical = 12.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "$n",
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 15.sp,
+                                                color = if (selected) Color.White else colors.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                    else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Cutting lines", Modifier.weight(1f))
-                        Switch(cut, { cut = it })
+                    else -> Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.ContentCut, contentDescription = null, tint = colors.primary, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                "Dashed Cutting Lines",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(cut, { cut = it })
+                        }
                     }
                 }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                    Button({ export(true) }, enabled = ready && !busy) { Text("Download A4 PDF") }
-                    OutlinedButton({ export(false) }, enabled = ready && !busy) { Text("Save JPG") }
-                    OutlinedButton({
-                        val snapshot = cards.toList(); val n = copies; val lines = cut
-                        printPdf(ctx) { writePdf(it, snapshot, n, lines) }
-                    }, enabled = ready) { Text("Print") }
+                // Crisp full-width boxed export bar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { export(true) },
+                        enabled = ready && !busy,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp),
+                        modifier = Modifier.weight(1.25f)
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("A4 PDF", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { export(false) },
+                        enabled = ready && !busy,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, if (ready && !busy) colors.primary else colors.outline.copy(alpha = 0.35f)),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("JPG", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val snapshot = cards.toList(); val n = copies; val lines = cut
+                            printPdf(ctx) { writePdf(it, snapshot, n, lines) }
+                        },
+                        enabled = ready,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, if (ready) colors.primary else colors.outline.copy(alpha = 0.35f)),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Print", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MiniBoxButton(
+    label: String,
+    icon: ImageVector,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(9.dp),
+        color = if (active) Color(0xFF4F46E5) else Color(0xFF1E293B),
+        border = BorderStroke(1.dp, if (active) Color(0xFF818CF8) else Color(0xFF334155))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(14.dp))
+            Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
         }
     }
 }

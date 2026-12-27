@@ -3,11 +3,16 @@ package com.docusnap.studio.ui
 import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,10 +22,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.docusnap.studio.core.isConvex
 import com.docusnap.studio.core.warp
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +58,7 @@ fun CropScreen(source: Bitmap, onCancel: () -> Unit, onAuto: () -> Unit, onDone:
     var pan by remember { mutableStateOf(Offset.Zero) }
     var filter by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
     BackHandler(onBack = onCancel)
 
     /** Screen = origin + bitmap point * scale */
@@ -60,34 +69,101 @@ fun CropScreen(source: Bitmap, onCancel: () -> Unit, onAuto: () -> Unit, onDone:
 
     Scaffold(
         topBar = {
-            Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-                TextButton({ zoom = (zoom / 1.25f).coerceAtLeast(1f); if (zoom == 1f) pan = Offset.Zero }) { Text("−") }
-                Text("${(zoom * 100).toInt()}%")
-                TextButton({ zoom = (zoom * 1.25f).coerceAtMost(6f) }) { Text("+") }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = { zoom = (zoom / 1.25f).coerceAtLeast(1f); if (zoom == 1f) pan = Offset.Zero },
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.surfaceVariant,
+                    border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.5f))
+                ) {
+                    Box(Modifier.padding(horizontal = 14.dp, vertical = 7.dp)) {
+                        Icon(Icons.Default.ZoomOut, contentDescription = "Zoom out", modifier = Modifier.size(18.dp))
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.primaryContainer,
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        "${(zoom * 100).toInt()}%",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+                Surface(
+                    onClick = { zoom = (zoom * 1.25f).coerceAtMost(6f) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.surfaceVariant,
+                    border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.5f))
+                ) {
+                    Box(Modifier.padding(horizontal = 14.dp, vertical = 7.dp)) {
+                        Icon(Icons.Default.ZoomIn, contentDescription = "Zoom in", modifier = Modifier.size(18.dp))
+                    }
+                }
             }
         },
         bottomBar = {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(4.dp)) {
-                TextButton(onCancel) { Text("Cancel") }
-                TextButton({ corners = history.last(); history = history.dropLast(1) }, enabled = history.isNotEmpty()) { Text("Undo") }
-                TextButton(onAuto) { Text("Auto-Detect") }
-                TextButton({ filter = (filter + 1) % filters.size }) { Text("Filter: ${filters[filter].first}") }
-                TextButton({
-                    val h = img.height.toFloat()
-                    val r = corners.map { Offset(h - it.y, it.x) }
-                    img = Bitmap.createBitmap(img, 0, 0, img.width, img.height,
-                        android.graphics.Matrix().apply { postRotate(90f) }, true)
-                    corners = listOf(r[3], r[0], r[1], r[2])
-                    history = emptyList(); pan = Offset.Zero
-                }) { Text("Rotate") }
-                Button(enabled = !busy, onClick = {
-                    if (!isConvex(corners)) {
-                        Toast.makeText(ctx, "Corners are crossed. Drag them into a box shape.", Toast.LENGTH_SHORT).show()
-                    } else {
-                        busy = true
-                        scope.launch { onDone(withContext(Dispatchers.Default) { warp(img, corners, filters[filter].second) }) }
+            Surface(
+                color = colors.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.35f))
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CropBoxButton("Cancel", Icons.Default.Close, enabled = true, onClick = onCancel)
+                    CropBoxButton(
+                        "Undo",
+                        Icons.AutoMirrored.Filled.Undo,
+                        enabled = history.isNotEmpty(),
+                        onClick = { corners = history.last(); history = history.dropLast(1) }
+                    )
+                    CropBoxButton("Auto Scan", Icons.Default.DocumentScanner, enabled = true, onClick = onAuto)
+                    CropBoxButton(
+                        filters[filter].first,
+                        Icons.Default.Tune,
+                        enabled = true,
+                        onClick = { filter = (filter + 1) % filters.size }
+                    )
+                    CropBoxButton(
+                        "Rotate",
+                        Icons.Default.RotateRight,
+                        enabled = true,
+                        onClick = {
+                            val h = img.height.toFloat()
+                            val r = corners.map { Offset(h - it.y, it.x) }
+                            img = Bitmap.createBitmap(img, 0, 0, img.width, img.height,
+                                android.graphics.Matrix().apply { postRotate(90f) }, true)
+                            corners = listOf(r[3], r[0], r[1], r[2])
+                            history = emptyList(); pan = Offset.Zero
+                        }
+                    )
+                    Button(
+                        enabled = !busy,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5), contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        onClick = {
+                            if (!isConvex(corners)) {
+                                Toast.makeText(ctx, "Corners are crossed. Drag them into a box shape.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                busy = true
+                                scope.launch { onDone(withContext(Dispatchers.Default) { warp(img, corners, filters[filter].second) }) }
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Done", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
-                }) { Text("Done ✓") }
+                }
             }
         },
     ) { pad ->
@@ -143,6 +219,43 @@ fun CropScreen(source: Bitmap, onCancel: () -> Unit, onAuto: () -> Unit, onDone:
                 drawLine(Color.Red, at - x, at + x, 1.dp.toPx())
                 drawLine(Color.Red, at - y, at + y, 1.dp.toPx())
             }
+        }
+    }
+}
+
+@Composable
+private fun CropBoxButton(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = if (enabled) colors.surface else colors.surface.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, if (enabled) colors.outline.copy(alpha = 0.55f) else colors.outline.copy(alpha = 0.25f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.35f),
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.35f),
+                maxLines = 1
+            )
         }
     }
 }
