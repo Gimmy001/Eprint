@@ -129,7 +129,7 @@ object PassportPhotoEngine {
         val spread = (p95 - p5).coerceAtLeast(30)
         val avgSat = satSum / count.toFloat()
 
-        val brightness = ((132f - p50) / 255f * 0.65f).coerceIn(-0.14f, 0.24f)
+        val brightness = ((132f - p50) / 255f * 0.65f).coerceIn(-0.08f, 0.24f)
         val shadows = if (p50 < 120) ((120f - p50) / 140f * 0.34f).coerceIn(0f, 0.34f) else 0.04f
         val highlights = if (p95 > 236) -((p95 - 236f) / 40f * 0.18f).coerceIn(0f, 0.22f) else 0.04f
         val contrast = when {
@@ -435,7 +435,15 @@ object PassportPhotoEngine {
             val dst = RectF(left, top, right, bottom)
             cv.drawBitmap(tile, null, dst, imgPaint)
             if (cutLines && spec.photoCount > 1) {
-                cv.drawRect(dst, cutPaint)
+                val padX = (spec.gapXIn * sx * 0.42f).coerceAtLeast(1f)
+                val padY = (spec.gapYIn * sy * 0.42f).coerceAtLeast(1f)
+                val cutRect = RectF(
+                    (left - padX).coerceAtLeast(1f),
+                    (top - padY).coerceAtLeast(1f),
+                    (right + padX).coerceAtMost(canvasWidthPx - 1f),
+                    (bottom + padY).coerceAtMost(canvasHeightPx - 1f)
+                )
+                cv.drawRect(cutRect, cutPaint)
             }
         }
     }

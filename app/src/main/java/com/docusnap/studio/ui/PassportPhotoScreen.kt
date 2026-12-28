@@ -515,7 +515,11 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                             when (step) {
                                 PassportStep.EDIT -> "Step 1 of 3 • BG, Smooth & Tone"
                                 PassportStep.CROP -> "Step 2 of 3 • Pinch zoom & adjust frame"
-                                PassportStep.SHEET -> "Step 3 of 3 • $selectedDpi DPI • $sizeLabel"
+                                PassportStep.SHEET -> {
+                                    val pxW = (photoWidthIn * selectedDpi).roundToInt().coerceAtMost(2600)
+                                    val pxH = (photoHeightIn * selectedDpi).roundToInt().coerceAtMost(2600)
+                                    "Step 3 of 3 • $selectedDpi DPI • ${pxW}×${pxH} px"
+                                }
                             },
                             color = Color(0xFF2DD4BF),
                             fontSize = 10.sp
@@ -715,6 +719,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(10.dp)
+                                .clipToBounds()
                                 .pointerInput(display, cropMode, photoWidthIn, photoHeightIn) {
                                     awaitEachGesture {
                                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -1156,10 +1161,10 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                             .fillMaxWidth()
                                             .heightIn(max = 172.dp)
                                             .verticalScroll(rememberScrollState()),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        verticalArrangement = Arrangement.spacedBy(0.dp)
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Button(
@@ -1167,10 +1172,10 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                                 enabled = !isProcessing,
                                                 shape = RoundedCornerShape(9.dp),
                                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7), contentColor = Color.White),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                                modifier = Modifier.weight(1f).height(32.dp)
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                                modifier = Modifier.weight(1f).height(28.dp)
                                             ) {
-                                                Icon(Icons.Default.AutoFixHigh, null, modifier = Modifier.size(15.dp))
+                                                Icon(Icons.Default.AutoFixHigh, null, modifier = Modifier.size(14.dp))
                                                 Spacer(Modifier.width(5.dp))
                                                 Text("Auto Enhance", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             }
@@ -1178,8 +1183,8 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                                 onClick = { enhanceParams = PhotoEnhanceParams() },
                                                 shape = RoundedCornerShape(9.dp),
                                                 border = BorderStroke(1.dp, Color(0xFF335566)),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                                modifier = Modifier.height(32.dp)
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(28.dp)
                                             ) {
                                                 Text("Reset", color = Color(0xFFFCA5A5), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             }
@@ -1320,10 +1325,10 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                 .padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            // Sheet Type & Copies row
+                            // Sheet Type & Copies row (all options visible without scrolling!)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 PassportSheetType.entries.forEach { st ->
@@ -1344,33 +1349,32 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                         Text(
                                             st.label,
                                             color = Color.White,
-                                            fontSize = 11.5.sp,
+                                            fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                                         )
                                     }
                                 }
-                                Spacer(Modifier.width(2.dp))
                                 if (sheetType != PassportSheetType.SINGLE) {
+                                    Spacer(Modifier.width(2.dp))
                                     val counts = if (sheetType == PassportSheetType.A4) PassportPhotoEngine.a4Counts else PassportPhotoEngine.fourBySixCounts
-                                    Row(
-                                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        counts.forEach { cnt ->
-                                            val sel = sheetCount == cnt
-                                            Surface(
-                                                onClick = { sheetCount = cnt },
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = if (sel) Color(0xFF2DD4BF) else Color(0xFF172E3A),
-                                                border = BorderStroke(1.dp, if (sel) Color(0xFF5EEAD4) else Color(0xFF284656))
-                                            ) {
+                                    counts.forEach { cnt ->
+                                        val sel = sheetCount == cnt
+                                        Surface(
+                                            onClick = { sheetCount = cnt },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (sel) Color(0xFF2DD4BF) else Color(0xFF172E3A),
+                                            border = BorderStroke(1.dp, if (sel) Color(0xFF5EEAD4) else Color(0xFF284656)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
                                                 Text(
                                                     "$cnt",
                                                     color = if (sel) Color(0xFF042F2E) else Color.White,
-                                                    fontSize = 11.5.sp,
+                                                    fontSize = 11.sp,
                                                     fontWeight = FontWeight.ExtraBold,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    maxLines = 1
                                                 )
                                             }
                                         }
@@ -1566,18 +1570,18 @@ private fun ColorChipPill(label: String, androidColor: Int?, selected: Boolean, 
         border = BorderStroke(if (selected) 1.6.dp else 1.dp, if (selected) Color(0xFF2DD4BF) else Color(0xFF2A495B))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(15.dp)
+                    .size(13.dp)
                     .clip(CircleShape)
                     .background(if (androidColor != null) Color(androidColor) else Color(0xFFCBD5E1))
-                    .border(1.2.dp, Color.White, CircleShape)
+                    .border(1.1.dp, Color.White, CircleShape)
             )
-            Text(label, color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 }
@@ -1621,12 +1625,12 @@ private fun EnhanceSliderRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(label, color = Color(0xFFE2E8F0), fontSize = 10.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(68.dp))
+        Text(label, color = Color(0xFFE2E8F0), fontSize = 10.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(66.dp))
         Slider(
             value = value,
             onValueChange = onChange,
             valueRange = range,
-            modifier = Modifier.weight(1f).height(24.dp),
+            modifier = Modifier.weight(1f).height(20.dp),
             colors = SliderDefaults.colors(
                 thumbColor = Color(0xFF2DD4BF),
                 activeTrackColor = Color(0xFF2DD4BF),
