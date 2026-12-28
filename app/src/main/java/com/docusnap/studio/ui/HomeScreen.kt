@@ -47,7 +47,7 @@ private val eprintTools = listOf(
     EprintTool("bill_maker", "Bill / Receipt Maker", "Clean A4 invoice PDF", "CSC & Print Studio", Icons.Default.ReceiptLong, Color(0xFF16A34A)),
 
     // Photo & Form Studio
-    EprintTool("bg_eraser", "Pro BG Eraser", "AI • Magic • Manual cutout", "Photo & Form Studio", Icons.Default.AutoAwesome, Color(0xFFFF6B35)),
+    EprintTool("bg_eraser", "Pro BG Eraser", "AI • Magic • Manual cutout", "Photo & Form Studio", Icons.Default.AutoAwesome, Color(0xFFFF6B35), isLive = true),
     EprintTool("passport_photo", "Passport Photo + BG", "6/row A4 & 5/row 4×6 grid", "Photo & Form Studio", Icons.Default.Face, Color(0xFFE11D48)),
     EprintTool("kb_resizer", "Exact KB Resizer", "20 / 50 / 100 KB crisp output", "Photo & Form Studio", Icons.Default.PhotoSizeSelectLarge, Color(0xFF06B6D4)),
     EprintTool("photo_sign", "Photo + Sign Joiner", "Sarkari exam form strip", "Photo & Form Studio", Icons.Default.ViewAgenda, Color(0xFF10B981)),

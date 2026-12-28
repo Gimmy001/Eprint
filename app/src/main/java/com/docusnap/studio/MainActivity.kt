@@ -136,6 +136,9 @@ private fun App(
                 )
             }
         }
+        activeTool == "bg_eraser" -> {
+            BgRemoverScreen(onBack = { activeTool = "home" })
+        }
         else -> {
             HomeScreen(
                 isDark = isDark,
