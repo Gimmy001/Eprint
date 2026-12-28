@@ -32,6 +32,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -91,6 +93,15 @@ private enum class CropHandle {
 
 private data class ColorSwatchOption(val label: String, val androidColor: Int?)
 
+private data class PassportEditSnapshot(
+    val bgRemoved: Boolean,
+    val smoothLevel: Int,
+    val bgColor: Int?,
+    val strokeColor: Int?,
+    val strokeWidth: Float,
+    val enhance: PhotoEnhanceParams
+)
+
 private val passportBgPresets = listOf(
     ColorSwatchOption("White", AndroidColor.WHITE),
     ColorSwatchOption("Sky", AndroidColor.rgb(14, 165, 233)),
@@ -137,6 +148,10 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
     var selectedStrokeColor by remember { mutableStateOf<Int?>(null) }
     var strokeWidthVal by remember { mutableFloatStateOf(2.5f) }
 
+    // Step 1 Undo / Redo history
+    val undoStack = remember { mutableStateListOf<PassportEditSnapshot>() }
+    val redoStack = remember { mutableStateListOf<PassportEditSnapshot>() }
+
     // Custom Color Picker Dialog state
     var showColorPicker by remember { mutableStateOf(false) }
     var colorPickerForStroke by remember { mutableStateOf(false) }
@@ -155,14 +170,77 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
     var lastCanvasSize by remember { mutableStateOf(Size.Zero) }
 
     // Step 3 Print Sheet state
-    var sheetType by remember { mutableStateOf(PassportSheetType.A4) }
+    var sheetType by remember { mutableStateOf(PassportSheetType.A4_6X7) }
     var sheetCount by remember { mutableIntStateOf(6) }
     var selectedDpi by remember { mutableIntStateOf(300) }
     var cutLines by remember { mutableStateOf(true) }
     var showSheetBorderPanel by remember { mutableStateOf(false) }
+    var sheetScale by remember { mutableFloatStateOf(1f) }
+    var sheetPan by remember { mutableStateOf(Offset.Zero) }
 
     // Camera capture URI
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun captureSnapshot(): PassportEditSnapshot = PassportEditSnapshot(
+        bgRemoved = bgRemoved,
+        smoothLevel = smoothLevel,
+        bgColor = selectedBgColor,
+        strokeColor = selectedStrokeColor,
+        strokeWidth = strokeWidthVal,
+        enhance = enhanceParams
+    )
+
+    fun recordUndo() {
+        val snap = captureSnapshot()
+        if (undoStack.lastOrNull() != snap) {
+            if (undoStack.size >= 25) undoStack.removeAt(0)
+            undoStack.add(snap)
+            redoStack.clear()
+        }
+    }
+
+    fun applySnapshot(snap: PassportEditSnapshot) {
+        val prevSmooth = smoothLevel
+        val prevBgRemoved = bgRemoved
+        bgRemoved = snap.bgRemoved
+        smoothLevel = snap.smoothLevel
+        selectedBgColor = snap.bgColor
+        selectedStrokeColor = snap.strokeColor
+        strokeWidthVal = snap.strokeWidth
+        enhanceParams = snap.enhance
+
+        val orig = originalPhoto ?: return
+        if (!snap.bgRemoved) {
+            smoothedFg = orig
+        } else {
+            val base = aiBaseCutout
+            if (base != null && (prevSmooth != snap.smoothLevel || !prevBgRemoved)) {
+                isProcessing = true
+                processingLabel = "Updating cutout..."
+                scope.launch(Dispatchers.Default) {
+                    val sm = BgRemoverEngine.smoothEdgeNonDestructive(base, snap.smoothLevel)
+                    withContext(Dispatchers.Main) {
+                        smoothedFg = sm
+                        isProcessing = false
+                    }
+                }
+            }
+        }
+    }
+
+    fun undoEdit() {
+        if (undoStack.isEmpty() || isProcessing) return
+        redoStack.add(captureSnapshot())
+        val prev = undoStack.removeAt(undoStack.lastIndex)
+        applySnapshot(prev)
+    }
+
+    fun redoEdit() {
+        if (redoStack.isEmpty() || isProcessing) return
+        undoStack.add(captureSnapshot())
+        val next = redoStack.removeAt(redoStack.lastIndex)
+        applySnapshot(next)
+    }
 
     // Live enhance update (debounced smoothly so sliders never lag!)
     LaunchedEffect(smoothedFg, originalPhoto, enhanceParams) {
@@ -188,10 +266,14 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
         bgRemoved = false
         smoothLevel = 1
         enhanceParams = PhotoEnhanceParams()
+        undoStack.clear()
+        redoStack.clear()
         step = PassportStep.EDIT
         editTab = EditPanelTab.BG
         imgScale = 1f
         imgPan = Offset.Zero
+        sheetScale = 1f
+        sheetPan = Offset.Zero
         cropMode = CropRatioMode.AUTO_PASSPORT
     }
 
@@ -240,6 +322,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
         if (isProcessing) return
         val cached = aiBaseCutout
         if (cached != null) {
+            recordUndo()
             isProcessing = true
             processingLabel = "Applying cutout..."
             scope.launch(Dispatchers.Default) {
@@ -267,6 +350,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                         val cleanLayer = BgRemoverEngine.buildCleanSubjectLayer(orig, mask)
                         val sm = BgRemoverEngine.smoothEdgeNonDestructive(cleanLayer, smoothLevel)
                         withContext(Dispatchers.Main) {
+                            recordUndo()
                             aiBaseCutout = cleanLayer
                             smoothedFg = sm
                             bgRemoved = true
@@ -294,6 +378,8 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
     }
 
     fun applySmooth(level: Int) {
+        if (level == smoothLevel) return
+        recordUndo()
         smoothLevel = level
         val base = aiBaseCutout ?: return
         isProcessing = true
@@ -309,6 +395,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
 
     fun runAutoEnhance() {
         val base = smoothedFg ?: originalPhoto ?: return
+        recordUndo()
         isProcessing = true
         processingLabel = "Auto enhancing..."
         scope.launch(Dispatchers.Default) {
@@ -338,6 +425,38 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
         val right = (canvasSize.width + boxW) * 0.5f / canvasSize.width
         val bottom = (canvasSize.height + boxH) * 0.5f / canvasSize.height
         cropBox = Rect(left, top, right, bottom)
+    }
+
+    fun clampPhotoToCoverBox(targetBox: Rect = cropBox) {
+        val fg = enhancedFg ?: originalPhoto ?: return
+        val cw = lastCanvasSize.width
+        val ch = lastCanvasSize.height
+        if (cw <= 0f || ch <= 0f) return
+        val fit = min(cw / fg.width.toFloat(), ch / fg.height.toFloat())
+        val fitW = fg.width * fit
+        val fitH = fg.height * fit
+        if (fitW <= 0f || fitH <= 0f) return
+        val boxL = targetBox.left * cw
+        val boxT = targetBox.top * ch
+        val boxR = targetBox.right * cw
+        val boxB = targetBox.bottom * ch
+        val boxW = (boxR - boxL).coerceAtLeast(1f)
+        val boxH = (boxB - boxT).coerceAtLeast(1f)
+        val minCoverScale = max(boxW / fitW, boxH / fitH)
+        val newScale = max(imgScale, minCoverScale).coerceIn(minCoverScale, 6.5f)
+        val dw = fitW * newScale
+        val dh = fitH * newScale
+        val baseL = (cw - dw) * 0.5f
+        val baseT = (ch - dh) * 0.5f
+        val minPanX = boxR - dw - baseL
+        val maxPanX = boxL - baseL
+        val minPanY = boxB - dh - baseT
+        val maxPanY = boxT - baseT
+        imgScale = newScale
+        imgPan = Offset(
+            imgPan.x.coerceIn(min(minPanX, maxPanX), max(minPanX, maxPanX)),
+            imgPan.y.coerceIn(min(minPanY, maxPanY), max(minPanY, maxPanY))
+        )
     }
 
     fun applyCropAndGoToSheet() {
@@ -383,6 +502,8 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
 
             withContext(Dispatchers.Main) {
                 croppedPhoto = cropped
+                sheetScale = 1f
+                sheetPan = Offset.Zero
                 step = PassportStep.SHEET
                 isProcessing = false
             }
@@ -531,21 +652,60 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
             if (originalPhoto != null) {
                 when (step) {
                     PassportStep.EDIT -> {
-                        Button(
-                            onClick = {
-                                step = PassportStep.CROP
-                                imgScale = 1f
-                                imgPan = Offset.Zero
-                            },
-                            enabled = !isProcessing,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
-                            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
-                            modifier = Modifier.height(36.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("Done", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                            Spacer(Modifier.width(4.dp))
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, modifier = Modifier.size(16.dp))
+                            val canUndo = undoStack.isNotEmpty() && !isProcessing
+                            val canRedo = redoStack.isNotEmpty() && !isProcessing
+                            Surface(
+                                onClick = { undoEdit() },
+                                enabled = canUndo,
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (canUndo) Color(0xFF142631) else Color(0xFF0E1B22),
+                                border = BorderStroke(1.dp, if (canUndo) Color(0xFF2DD4BF) else Color(0xFF1E3745))
+                            ) {
+                                Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Undo,
+                                        "Undo",
+                                        tint = if (canUndo) Color.White else Color(0xFF475569),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { redoEdit() },
+                                enabled = canRedo,
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (canRedo) Color(0xFF142631) else Color(0xFF0E1B22),
+                                border = BorderStroke(1.dp, if (canRedo) Color(0xFF2DD4BF) else Color(0xFF1E3745))
+                            ) {
+                                Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Redo,
+                                        "Redo",
+                                        tint = if (canRedo) Color.White else Color(0xFF475569),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    step = PassportStep.CROP
+                                    imgScale = 1f
+                                    imgPan = Offset.Zero
+                                },
+                                enabled = !isProcessing,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                Text("Done", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                Spacer(Modifier.width(3.dp))
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, null, modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
                     PassportStep.CROP -> {
@@ -712,6 +872,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                     CropRatioMode.CUSTOM -> fitCropBoxToRatio((photoWidthIn / photoHeightIn).coerceIn(0.3f, 3.5f), lastCanvasSize)
                                     CropRatioMode.FREE -> Unit
                                 }
+                                clampPhotoToCoverBox()
                             }
                         }
 
@@ -840,6 +1001,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                                 chg.consume()
                                             }
                                         } while (event.changes.any { it.pressed })
+                                        clampPhotoToCoverBox()
                                     }
                                 }
                         ) {
@@ -957,23 +1119,123 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                 )
                             }
                         }
-                        Canvas(
+                        var lastTapTimeMs by remember { mutableLongStateOf(0L) }
+                        var lastTapPos by remember { mutableStateOf(Offset.Zero) }
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(14.dp)
+                                .clipToBounds()
+                                .pointerInput(sheetBitmap) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val cw = size.width.toFloat()
+                                        val ch = size.height.toFloat()
+                                        if (cw <= 0f || ch <= 0f) return@awaitEachGesture
+
+                                        var didMulti = false
+                                        var totalDrag = 0f
+                                        val startTime = System.currentTimeMillis()
+                                        val startPos = down.position
+
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            val pressed = event.changes.filter { it.pressed }
+                                            if (pressed.size >= 2) {
+                                                didMulti = true
+                                                val z = event.calculateZoom()
+                                                val p = event.calculatePan()
+                                                val oldS = sheetScale
+                                                val newS = (sheetScale * z).coerceIn(1f, 6f)
+                                                val cent = event.calculateCentroid(useCurrent = true)
+                                                val adj = (cent - Offset(cw / 2f, ch / 2f) - sheetPan) * (1f - newS / oldS)
+                                                sheetScale = newS
+                                                if (newS <= 1.01f) {
+                                                    sheetPan = Offset.Zero
+                                                } else {
+                                                    val maxPx = cw * (newS - 1f) * 0.6f
+                                                    val maxPy = ch * (newS - 1f) * 0.6f
+                                                    sheetPan = Offset(
+                                                        (sheetPan.x + p.x + adj.x).coerceIn(-maxPx, maxPx),
+                                                        (sheetPan.y + p.y + adj.y).coerceIn(-maxPy, maxPy)
+                                                    )
+                                                }
+                                                event.changes.forEach { it.consume() }
+                                            } else if (pressed.size == 1 && !didMulti) {
+                                                val chg = pressed.first()
+                                                val delta = chg.position - chg.previousPosition
+                                                totalDrag += delta.getDistance()
+                                                if (sheetScale > 1.01f) {
+                                                    val maxPx = cw * (sheetScale - 1f) * 0.6f
+                                                    val maxPy = ch * (sheetScale - 1f) * 0.6f
+                                                    sheetPan = Offset(
+                                                        (sheetPan.x + delta.x).coerceIn(-maxPx, maxPx),
+                                                        (sheetPan.y + delta.y).coerceIn(-maxPy, maxPy)
+                                                    )
+                                                    chg.consume()
+                                                }
+                                            }
+                                        } while (event.changes.any { it.pressed })
+
+                                        if (!didMulti && totalDrag < 18f) {
+                                            val now = System.currentTimeMillis()
+                                            if (now - lastTapTimeMs < 290L && (startPos - lastTapPos).getDistance() < 60f) {
+                                                sheetScale = 1f
+                                                sheetPan = Offset.Zero
+                                                lastTapTimeMs = 0L
+                                            } else {
+                                                lastTapTimeMs = now
+                                                lastTapPos = startPos
+                                            }
+                                        }
+                                        if (sheetScale <= 1.01f) {
+                                            sheetScale = 1f
+                                            sheetPan = Offset.Zero
+                                        }
+                                        @Suppress("UNUSED_VARIABLE")
+                                        val _elapsed = startTime
+                                    }
+                                }
                         ) {
-                            val fit = min(size.width / sheetBitmap.width.toFloat(), size.height / sheetBitmap.height.toFloat())
-                            val dw = sheetBitmap.width * fit
-                            val dh = sheetBitmap.height * fit
-                            val left = (size.width - dw) * 0.5f
-                            val top = (size.height - dh) * 0.5f
-                            drawRect(Color.Black.copy(alpha = 0.35f), Offset(left + 6f, top + 6f), Size(dw, dh))
-                            drawImage(
-                                sheetBitmap.asImageBitmap(),
-                                dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
-                                dstSize = IntSize(dw.roundToInt().coerceAtLeast(1), dh.roundToInt().coerceAtLeast(1)),
-                                filterQuality = FilterQuality.Low
-                            )
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(14.dp)
+                            ) {
+                                val fit = min(size.width / sheetBitmap.width.toFloat(), size.height / sheetBitmap.height.toFloat())
+                                val dw = sheetBitmap.width * fit * sheetScale
+                                val dh = sheetBitmap.height * fit * sheetScale
+                                val left = (size.width - dw) * 0.5f + sheetPan.x
+                                val top = (size.height - dh) * 0.5f + sheetPan.y
+                                drawRect(Color.Black.copy(alpha = 0.35f), Offset(left + 6f, top + 6f), Size(dw, dh))
+                                drawImage(
+                                    sheetBitmap.asImageBitmap(),
+                                    dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                                    dstSize = IntSize(dw.roundToInt().coerceAtLeast(1), dh.roundToInt().coerceAtLeast(1)),
+                                    filterQuality = if (sheetScale > 1.4f) FilterQuality.Medium else FilterQuality.Low
+                                )
+                            }
+                            if (sheetScale > 1.02f) {
+                                Surface(
+                                    onClick = {
+                                        sheetScale = 1f
+                                        sheetPan = Offset.Zero
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color(0xDD0A141A),
+                                    border = BorderStroke(1.dp, Color(0xFF2DD4BF)),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        "${String.format("%.1f", sheetScale)}×  Reset",
+                                        color = Color(0xFF2DD4BF),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1076,13 +1338,16 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         passportBgPresets.forEach { sw ->
                                             val sel = selectedBgColor == sw.androidColor
                                             ColorChipPill(sw.label, sw.androidColor, sel) {
-                                                selectedBgColor = sw.androidColor
+                                                if (selectedBgColor != sw.androidColor) {
+                                                    recordUndo()
+                                                    selectedBgColor = sw.androidColor
+                                                }
                                             }
                                         }
                                         Surface(
@@ -1092,12 +1357,12 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                             border = BorderStroke(1.2.dp, Color(0xFFF59E0B))
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                Icon(Icons.Default.Palette, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(15.dp))
-                                                Text("Custom", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                                Icon(Icons.Default.Palette, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(14.dp))
+                                                Text("Custom", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
@@ -1108,13 +1373,16 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             strokePresets.forEach { sw ->
                                                 val sel = selectedStrokeColor == sw.androidColor
                                                 ColorChipPill(sw.label, sw.androidColor, sel) {
-                                                    selectedStrokeColor = sw.androidColor
+                                                    if (selectedStrokeColor != sw.androidColor) {
+                                                        recordUndo()
+                                                        selectedStrokeColor = sw.androidColor
+                                                    }
                                                 }
                                             }
                                             Surface(
@@ -1124,12 +1392,12 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                                 border = BorderStroke(1.2.dp, Color(0xFFF59E0B))
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                                 ) {
-                                                    Icon(Icons.Default.Palette, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(15.dp))
-                                                    Text("Custom", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                                    Icon(Icons.Default.Palette, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(13.dp))
+                                                    Text("Custom", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                                                 }
                                             }
                                         }
@@ -1159,9 +1427,9 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .heightIn(max = 172.dp)
+                                            .heightIn(max = 204.dp)
                                             .verticalScroll(rememberScrollState()),
-                                        verticalArrangement = Arrangement.spacedBy(0.dp)
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
@@ -1180,7 +1448,12 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                                 Text("Auto Enhance", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             }
                                             OutlinedButton(
-                                                onClick = { enhanceParams = PhotoEnhanceParams() },
+                                                onClick = {
+                                                    if (!enhanceParams.isDefault()) {
+                                                        recordUndo()
+                                                        enhanceParams = PhotoEnhanceParams()
+                                                    }
+                                                },
                                                 shape = RoundedCornerShape(9.dp),
                                                 border = BorderStroke(1.dp, Color(0xFF335566)),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
@@ -1189,25 +1462,25 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                                 Text("Reset", color = Color(0xFFFCA5A5), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
-                                        EnhanceSliderRow("Brightness", enhanceParams.brightness, -0.45f..0.45f) {
+                                        EnhanceSliderRow("Brightness", enhanceParams.brightness, -0.45f..0.45f, 0.02f, { recordUndo() }) {
                                             enhanceParams = enhanceParams.copy(brightness = it)
                                         }
-                                        EnhanceSliderRow("Contrast", enhanceParams.contrast, -0.45f..0.45f) {
+                                        EnhanceSliderRow("Contrast", enhanceParams.contrast, -0.45f..0.45f, 0.02f, { recordUndo() }) {
                                             enhanceParams = enhanceParams.copy(contrast = it)
                                         }
-                                        EnhanceSliderRow("Highlights", enhanceParams.highlights, -0.5f..0.5f) {
+                                        EnhanceSliderRow("Highlights", enhanceParams.highlights, -0.5f..0.5f, 0.02f, { recordUndo() }) {
                                             enhanceParams = enhanceParams.copy(highlights = it)
                                         }
-                                        EnhanceSliderRow("Shadows", enhanceParams.shadows, -0.5f..0.5f) {
+                                        EnhanceSliderRow("Shadows", enhanceParams.shadows, -0.5f..0.5f, 0.02f, { recordUndo() }) {
                                             enhanceParams = enhanceParams.copy(shadows = it)
                                         }
-                                        EnhanceSliderRow("Warmth", enhanceParams.warmth, -0.45f..0.45f) {
+                                        EnhanceSliderRow("Warmth", enhanceParams.warmth, -0.45f..0.45f, 0.02f, { recordUndo() }) {
                                             enhanceParams = enhanceParams.copy(warmth = it)
                                         }
-                                        EnhanceSliderRow("Color", enhanceParams.saturation, -0.6f..0.6f) {
+                                        EnhanceSliderRow("Color", enhanceParams.saturation, -0.6f..0.6f, 0.02f, { recordUndo() }) {
                                             enhanceParams = enhanceParams.copy(saturation = it)
                                         }
-                                        EnhanceSliderRow("Skin Smooth", enhanceParams.skinSmooth, 0f..1f) {
+                                        EnhanceSliderRow("Skin Smooth", enhanceParams.skinSmooth, 0f..1f, 0.05f, { recordUndo() }) {
                                             enhanceParams = enhanceParams.copy(skinSmooth = it)
                                         }
                                     }
@@ -1310,25 +1583,58 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
-                                TextButton(onClick = { imgScale = 1f; imgPan = Offset.Zero }) {
+                                TextButton(onClick = {
+                                    imgScale = 1f
+                                    imgPan = Offset.Zero
+                                    clampPhotoToCoverBox()
+                                }) {
                                     Text("Reset Zoom", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
                     }
 
-                    // STEP 3: Sheet Type + Count + DPI (300/600/900/1200) + Border + Export
+                    // STEP 3: A4 Standard (6×7 | 5×6 | 5×7 | Single) + Row Adder + DPI + Border + Export
                     PassportStep.SHEET -> {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            // Sheet Type & Copies row (all options visible without scrolling!)
+                            // Clear "A4 Standard" heading + live photo count badge
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "A4 Standard",
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (sheetType != PassportSheetType.SINGLE) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color(0xFF132F3B),
+                                        border = BorderStroke(1.dp, Color(0xFF2DD4BF).copy(alpha = 0.6f))
+                                    ) {
+                                        Text(
+                                            "$sheetCount / ${sheetType.maxCount} photos",
+                                            color = Color(0xFF2DD4BF),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Sheet Grid Modes: 6×7 | 5×6 | 5×7 | Single
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 PassportSheetType.entries.forEach { st ->
@@ -1337,29 +1643,57 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                         onClick = {
                                             sheetType = st
                                             sheetCount = when (st) {
-                                                PassportSheetType.A4 -> if (sheetCount in PassportPhotoEngine.a4Counts) sheetCount else 6
-                                                PassportSheetType.FOUR_BY_SIX -> if (sheetCount in PassportPhotoEngine.fourBySixCounts) sheetCount else 5
+                                                PassportSheetType.A4_6X7 -> if (sheetCount in 6..st.maxCount && sheetCount % 6 == 0) sheetCount else 6
+                                                PassportSheetType.A4_5X6 -> if (sheetCount in 5..st.maxCount && sheetCount % 5 == 0) sheetCount else 5
+                                                PassportSheetType.A4_5X7 -> if (sheetCount in 5..st.maxCount && sheetCount % 5 == 0) sheetCount else 5
                                                 PassportSheetType.SINGLE -> 1
                                             }
+                                            sheetScale = 1f
+                                            sheetPan = Offset.Zero
                                         },
                                         shape = RoundedCornerShape(9.dp),
                                         color = if (active) Color(0xFF0F766E) else Color(0xFF152A35),
-                                        border = BorderStroke(1.dp, if (active) Color(0xFF2DD4BF) else Color(0xFF284656))
+                                        border = BorderStroke(
+                                            if (active) 1.5.dp else 1.dp,
+                                            if (active) Color(0xFF2DD4BF) else Color(0xFF284656)
+                                        ),
+                                        modifier = Modifier.weight(1f)
                                     ) {
-                                        Text(
-                                            st.label,
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                        )
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
+                                            Text(
+                                                st.label,
+                                                color = if (active) Color.White else Color(0xFFCBD5E1),
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
-                                if (sheetType != PassportSheetType.SINGLE) {
-                                    Spacer(Modifier.width(2.dp))
-                                    val counts = if (sheetType == PassportSheetType.A4) PassportPhotoEngine.a4Counts else PassportPhotoEngine.fourBySixCounts
-                                    counts.forEach { cnt ->
+                            }
+
+                            // Quick Count Presets + "+ row" button (6|12|24|+ or 5|10|15|+)
+                            if (sheetType != PassportSheetType.SINGLE) {
+                                val presets = if (sheetType == PassportSheetType.A4_6X7) {
+                                    PassportPhotoEngine.a4SixCounts
+                                } else {
+                                    PassportPhotoEngine.a4FiveCounts
+                                }
+                                val isCustomCount = sheetCount !in presets
+                                val atMax = sheetCount >= sheetType.maxCount
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Photos",
+                                        color = Color(0xFF94A3B8),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.width(38.dp)
+                                    )
+                                    presets.forEach { cnt ->
                                         val sel = sheetCount == cnt
                                         Surface(
                                             onClick = { sheetCount = cnt },
@@ -1372,11 +1706,46 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                                 Text(
                                                     "$cnt",
                                                     color = if (sel) Color(0xFF042F2E) else Color.White,
-                                                    fontSize = 11.sp,
+                                                    fontSize = 11.5.sp,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     maxLines = 1
                                                 )
                                             }
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            if (sheetCount < sheetType.maxCount) {
+                                                sheetCount = (sheetCount + sheetType.cols).coerceAtMost(sheetType.maxCount)
+                                            } else {
+                                                Toast.makeText(
+                                                    ctx,
+                                                    "Max ${sheetType.maxCount} photos fit on A4 (${sheetType.label})",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isCustomCount) Color(0xFF2DD4BF) else Color(0xFF1A3A4A),
+                                        border = BorderStroke(
+                                            1.2.dp,
+                                            if (isCustomCount) Color(0xFF5EEAD4) else Color(0xFF2DD4BF).copy(alpha = 0.7f)
+                                        ),
+                                        modifier = Modifier.weight(1.1f)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp)) {
+                                            val plusLabel = when {
+                                                atMax -> "Max $sheetCount"
+                                                isCustomCount -> "$sheetCount  +"
+                                                else -> "+${sheetType.cols}"
+                                            }
+                                            Text(
+                                                plusLabel,
+                                                color = if (isCustomCount) Color(0xFF042F2E) else Color(0xFF2DD4BF),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1
+                                            )
                                         }
                                     }
                                 }
@@ -1410,7 +1779,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                 }
                             }
 
-                            // Border quick toggle + Cut lines switch
+                            // Border quick toggle (brightly highlighted when expanded!) + Cut lines switch
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1419,20 +1788,34 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                 Surface(
                                     onClick = { showSheetBorderPanel = !showSheetBorderPanel },
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (showSheetBorderPanel) Color(0xFF1E3E4F) else Color(0xFF152A35),
-                                    border = BorderStroke(1.dp, if (selectedStrokeColor != null) Color(0xFF2DD4BF) else Color(0xFF284656))
+                                    color = if (showSheetBorderPanel) Color(0xFF0F766E) else Color(0xFF152A35),
+                                    border = BorderStroke(
+                                        if (showSheetBorderPanel) 1.6.dp else 1.dp,
+                                        if (showSheetBorderPanel || selectedStrokeColor != null) Color(0xFF2DD4BF) else Color(0xFF284656)
+                                    )
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        Icon(Icons.Default.BorderStyle, null, tint = Color(0xFF2DD4BF), modifier = Modifier.size(15.dp))
+                                        Icon(
+                                            Icons.Default.BorderStyle,
+                                            null,
+                                            tint = if (showSheetBorderPanel) Color.White else Color(0xFF2DD4BF),
+                                            modifier = Modifier.size(15.dp)
+                                        )
                                         Text(
                                             if (selectedStrokeColor == null) "Border: Off" else "Border: ${String.format("%.1f", strokeWidthVal)}",
                                             color = Color.White,
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.Bold
+                                        )
+                                        Icon(
+                                            if (showSheetBorderPanel) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            null,
+                                            tint = if (showSheetBorderPanel) Color(0xFF99F6E4) else Color(0xFF94A3B8),
+                                            modifier = Modifier.size(15.dp)
                                         )
                                     }
                                 }
@@ -1452,7 +1835,8 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         strokePresets.forEach { sw ->
                                             ColorChipPill(sw.label, sw.androidColor, selectedStrokeColor == sw.androidColor) {
@@ -1465,7 +1849,13 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                             color = Color(0xFF172C38),
                                             border = BorderStroke(1.2.dp, Color(0xFFF59E0B))
                                         ) {
-                                            Text("Custom", color = Color(0xFFFBBF24), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp))
+                                            Text(
+                                                "Custom",
+                                                color = Color(0xFFFBBF24),
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
+                                            )
                                         }
                                     }
                                     if (selectedStrokeColor != null) {
@@ -1554,6 +1944,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
             initialColor = initialCol,
             onDismiss = { showColorPicker = false },
             onPick = { picked ->
+                recordUndo()
                 if (colorPickerForStroke) selectedStrokeColor = picked else selectedBgColor = picked
                 showColorPicker = false
             }
@@ -1618,31 +2009,124 @@ private fun EnhanceSliderRow(
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    stepSize: Float,
+    onChangeStart: () -> Unit,
     onChange: (Float) -> Unit
 ) {
+    val latestOnChange by rememberUpdatedState(onChange)
+    val latestOnStart by rememberUpdatedState(onChangeStart)
+    val latestRange by rememberUpdatedState(range)
+    val isBipolar = range.start < 0f && range.endInclusive > 0f
+
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(23.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Text(label, color = Color(0xFFE2E8F0), fontSize = 10.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(66.dp))
-        Slider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = range,
-            modifier = Modifier.weight(1f).height(20.dp),
-            colors = SliderDefaults.colors(
-                thumbColor = Color(0xFF2DD4BF),
-                activeTrackColor = Color(0xFF2DD4BF),
-                inactiveTrackColor = Color(0xFF254454)
-            )
+        Text(
+            label,
+            color = Color(0xFFE2E8F0),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            modifier = Modifier.width(62.dp)
         )
+        Surface(
+            onClick = {
+                latestOnStart()
+                latestOnChange((value - stepSize).coerceIn(range.start, range.endInclusive))
+            },
+            shape = RoundedCornerShape(5.dp),
+            color = Color(0xFF172E3A),
+            border = BorderStroke(0.8.dp, Color(0xFF2E5266)),
+            modifier = Modifier.size(width = 21.dp, height = 19.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("−", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        latestOnStart()
+                        val r = latestRange
+                        val span = (r.endInclusive - r.start).coerceAtLeast(0.0001f)
+                        val pad = 7.dp.toPx()
+                        fun updateAt(x: Float) {
+                            val usable = (size.width - pad * 2f).coerceAtLeast(1f)
+                            val frac = ((x - pad) / usable).coerceIn(0f, 1f)
+                            latestOnChange(r.start + frac * span)
+                        }
+                        updateAt(down.position.x)
+                        down.consume()
+                        do {
+                            val ev = awaitPointerEvent()
+                            val pt = ev.changes.firstOrNull { it.pressed } ?: break
+                            updateAt(pt.position.x)
+                            pt.consume()
+                        } while (ev.changes.any { it.pressed })
+                    }
+                }
+        ) {
+            val pad = 7.dp.toPx()
+            val cy = size.height * 0.5f
+            val startX = pad
+            val endX = (size.width - pad).coerceAtLeast(startX + 1f)
+            val usable = endX - startX
+            val span = (range.endInclusive - range.start).coerceAtLeast(0.0001f)
+            val frac = ((value - range.start) / span).coerceIn(0f, 1f)
+            val thumbX = startX + frac * usable
+            val anchorX = if (isBipolar) {
+                startX + ((0f - range.start) / span).coerceIn(0f, 1f) * usable
+            } else {
+                startX
+            }
+
+            // Crisp thin white track
+            drawLine(
+                color = Color.White.copy(alpha = 0.85f),
+                start = Offset(startX, cy),
+                end = Offset(endX, cy),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            // Teal active segment
+            drawLine(
+                color = Color(0xFF2DD4BF),
+                start = Offset(min(anchorX, thumbX), cy),
+                end = Offset(max(anchorX, thumbX), cy),
+                strokeWidth = 2.6.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            // Crisp circular thumb
+            val thumbR = 5.5.dp.toPx()
+            drawCircle(color = Color(0xFF2DD4BF), radius = thumbR, center = Offset(thumbX, cy))
+            drawCircle(color = Color.White, radius = thumbR, center = Offset(thumbX, cy), style = Stroke(1.5.dp.toPx()))
+        }
+        Surface(
+            onClick = {
+                latestOnStart()
+                latestOnChange((value + stepSize).coerceIn(range.start, range.endInclusive))
+            },
+            shape = RoundedCornerShape(5.dp),
+            color = Color(0xFF172E3A),
+            border = BorderStroke(0.8.dp, Color(0xFF2E5266)),
+            modifier = Modifier.size(width = 21.dp, height = 19.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("+", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
         Text(
             "${(value * 100f).roundToInt()}",
             color = Color(0xFF2DD4BF),
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.width(28.dp),
+            modifier = Modifier.width(26.dp),
             textAlign = TextAlign.End
         )
     }

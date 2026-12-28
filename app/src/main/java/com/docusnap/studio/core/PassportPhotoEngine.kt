@@ -27,10 +27,16 @@ enum class SizeUnit(val label: String, val toInches: Float) {
     MM("mm", 1f / 25.4f)
 }
 
-enum class PassportSheetType(val label: String) {
-    A4("A4"),
-    FOUR_BY_SIX("4×6"),
-    SINGLE("Single")
+enum class PassportSheetType(
+    val label: String,
+    val cols: Int,
+    val maxRows: Int,
+    val maxCount: Int
+) {
+    A4_6X7("6×7", cols = 6, maxRows = 7, maxCount = 42),
+    A4_5X6("5×6", cols = 5, maxRows = 6, maxCount = 30),
+    A4_5X7("5×7", cols = 5, maxRows = 7, maxCount = 35),
+    SINGLE("Single", cols = 1, maxRows = 1, maxCount = 1)
 }
 
 data class PhotoEnhanceParams(
@@ -74,8 +80,8 @@ data class ExportOutcome(
 object PassportPhotoEngine {
 
     val dpiOptions = listOf(300, 600, 900, 1200)
-    val a4Counts = listOf(6, 8, 12, 24)
-    val fourBySixCounts = listOf(5, 6, 8, 10)
+    val a4SixCounts = listOf(6, 12, 24)
+    val a4FiveCounts = listOf(5, 10, 15)
 
     /**
      * Offline smart histogram analyzer for 1-tap Auto Enhance.
@@ -129,9 +135,13 @@ object PassportPhotoEngine {
         val spread = (p95 - p5).coerceAtLeast(30)
         val avgSat = satSum / count.toFloat()
 
-        val brightness = ((132f - p50) / 255f * 0.65f).coerceIn(-0.08f, 0.24f)
-        val shadows = if (p50 < 120) ((120f - p50) / 140f * 0.34f).coerceIn(0f, 0.34f) else 0.04f
-        val highlights = if (p95 > 236) -((p95 - 236f) / 40f * 0.18f).coerceIn(0f, 0.22f) else 0.04f
+        val brightness = when {
+            p95 > 246 && p50 > 185 -> -((p50 - 175f) / 255f * 0.25f).coerceIn(0.02f, 0.08f)
+            p50 < 155 -> ((162f - p50) / 255f * 0.42f).coerceIn(0.03f, 0.22f)
+            else -> 0.02f
+        }
+        val shadows = if (p50 < 140) ((140f - p50) / 140f * 0.28f).coerceIn(0.04f, 0.30f) else 0.04f
+        val highlights = if (p95 > 242) -((p95 - 242f) / 30f * 0.14f).coerceIn(0f, 0.16f) else 0.02f
         val contrast = when {
             spread < 130 -> 0.18f
             spread < 175 -> 0.11f
@@ -334,18 +344,19 @@ object PassportPhotoEngine {
                 startXIn = 0f,
                 startYIn = 0f
             )
-            PassportSheetType.A4 -> {
+            PassportSheetType.A4_6X7 -> {
                 val sheetW = 8.2677f
                 val sheetH = 11.6929f
                 val cols = 6
-                val rows = (count + cols - 1) / cols
+                val safeCount = count.coerceIn(1, 42)
+                val rows = (safeCount + cols - 1) / cols
                 val marginX = 0.14f
-                val marginY = 0.18f
+                val marginY = 0.16f
                 val gapX = 0.055f
-                val gapY = 0.09f
+                val gapY = 0.085f
                 val availW = sheetW - marginX * 2f - gapX * (cols - 1)
-                val availH = sheetH - marginY * 2f - gapY * (rows - 1)
-                val fitScale = min(1f, min(availW / (safeW * cols), availH / (safeH * rows)))
+                val availH = sheetH - marginY * 2f - gapY * (sheetType.maxRows - 1)
+                val fitScale = min(1f, min(availW / (safeW * cols), availH / (safeH * sheetType.maxRows)))
                 val slotW = safeW * fitScale
                 val slotH = safeH * fitScale
                 val totalRowW = slotW * cols + gapX * (cols - 1)
@@ -355,7 +366,7 @@ object PassportPhotoEngine {
                     sheetHeightIn = sheetH,
                     cols = cols,
                     rows = rows,
-                    photoCount = count,
+                    photoCount = safeCount,
                     slotWIn = slotW,
                     slotHIn = slotH,
                     gapXIn = gapX,
@@ -364,40 +375,69 @@ object PassportPhotoEngine {
                     startYIn = marginY
                 )
             }
-            PassportSheetType.FOUR_BY_SIX -> {
-                val sheetW = 6.0f
-                val sheetH = 4.0f
-                val cols = when (count) {
-                    5, 10 -> 5
-                    8 -> 4
-                    else -> 3
-                }
-                val rows = (count + cols - 1) / cols
-                val marginX = 0.12f
-                val marginY = 0.14f
-                val gapX = 0.055f
-                val gapY = 0.08f
+            PassportSheetType.A4_5X6 -> {
+                // Slightly larger studio photos: 5 per row × up to 6 rows (max 30) on upright Portrait A4
+                val sheetW = 8.2677f
+                val sheetH = 11.6929f
+                val cols = 5
+                val safeCount = count.coerceIn(1, 30)
+                val rows = (safeCount + cols - 1) / cols
+                val marginX = 0.16f
+                val marginY = 0.18f
+                val gapX = 0.07f
+                val gapY = 0.09f
                 val availW = sheetW - marginX * 2f - gapX * (cols - 1)
-                val availH = sheetH - marginY * 2f - gapY * (rows - 1)
-                val fitScale = min(1f, min(availW / (safeW * cols), availH / (safeH * rows)))
-                val slotW = safeW * fitScale
-                val slotH = safeH * fitScale
+                val availH = sheetH - marginY * 2f - gapY * (sheetType.maxRows - 1)
+                // Scale UP gently to fill 5-column portrait A4 cleanly while keeping photo's exact aspect ratio
+                val scaleToFit = min(availW / (safeW * cols), availH / (safeH * sheetType.maxRows))
+                val slotW = safeW * scaleToFit
+                val slotH = safeH * scaleToFit
                 val totalRowW = slotW * cols + gapX * (cols - 1)
-                val totalGridH = slotH * rows + gapY * (rows - 1)
                 val startX = (sheetW - totalRowW) / 2f
-                val startY = if (rows == 1) 0.16f else (sheetH - totalGridH) / 2f
                 SheetLayoutSpec(
                     sheetWidthIn = sheetW,
                     sheetHeightIn = sheetH,
                     cols = cols,
                     rows = rows,
-                    photoCount = count,
+                    photoCount = safeCount,
                     slotWIn = slotW,
                     slotHIn = slotH,
                     gapXIn = gapX,
                     gapYIn = gapY,
                     startXIn = startX,
-                    startYIn = startY
+                    startYIn = marginY
+                )
+            }
+            PassportSheetType.A4_5X7 -> {
+                // Regular passport size: 5 per row × up to 7 rows (max 35) on upright Portrait A4
+                val sheetW = 8.2677f
+                val sheetH = 11.6929f
+                val cols = 5
+                val safeCount = count.coerceIn(1, 35)
+                val rows = (safeCount + cols - 1) / cols
+                val marginX = 0.16f
+                val marginY = 0.16f
+                val gapX = 0.08f
+                val gapY = 0.085f
+                val availW = sheetW - marginX * 2f - gapX * (cols - 1)
+                val availH = sheetH - marginY * 2f - gapY * (sheetType.maxRows - 1)
+                val fitScale = min(1f, min(availW / (safeW * cols), availH / (safeH * sheetType.maxRows)))
+                val slotW = safeW * fitScale
+                val slotH = safeH * fitScale
+                val totalRowW = slotW * cols + gapX * (cols - 1)
+                val startX = (sheetW - totalRowW) / 2f
+                SheetLayoutSpec(
+                    sheetWidthIn = sheetW,
+                    sheetHeightIn = sheetH,
+                    cols = cols,
+                    rows = rows,
+                    photoCount = safeCount,
+                    slotWIn = slotW,
+                    slotHIn = slotH,
+                    gapXIn = gapX,
+                    gapYIn = gapY,
+                    startXIn = startX,
+                    startYIn = marginY
                 )
             }
         }
@@ -528,8 +568,9 @@ object PassportPhotoEngine {
 
         val tag = when (sheetType) {
             PassportSheetType.SINGLE -> "Passport_${usedDpi}dpi"
-            PassportSheetType.A4 -> "Passport_A4_${count}pcs_${usedDpi}dpi"
-            PassportSheetType.FOUR_BY_SIX -> "Passport_4x6_${count}pcs_${usedDpi}dpi"
+            PassportSheetType.A4_6X7 -> "Passport_A4_6x7_${count}pcs_${usedDpi}dpi"
+            PassportSheetType.A4_5X6 -> "Passport_A4_5x6_${count}pcs_${usedDpi}dpi"
+            PassportSheetType.A4_5X7 -> "Passport_A4_5x7_${count}pcs_${usedDpi}dpi"
         }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "Eprint_${tag}_${System.currentTimeMillis()}.jpg")
@@ -577,8 +618,9 @@ object PassportPhotoEngine {
 
         val tag = when (sheetType) {
             PassportSheetType.SINGLE -> "Passport_${dpi}dpi"
-            PassportSheetType.A4 -> "Passport_A4_${count}pcs_${dpi}dpi"
-            PassportSheetType.FOUR_BY_SIX -> "Passport_4x6_${count}pcs_${dpi}dpi"
+            PassportSheetType.A4_6X7 -> "Passport_A4_6x7_${count}pcs_${dpi}dpi"
+            PassportSheetType.A4_5X6 -> "Passport_A4_5x6_${count}pcs_${dpi}dpi"
+            PassportSheetType.A4_5X7 -> "Passport_A4_5x7_${count}pcs_${dpi}dpi"
         }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "Eprint_${tag}_${System.currentTimeMillis()}.pdf")
@@ -627,10 +669,7 @@ object PassportPhotoEngine {
         val spec = computeSheetSpec(sheetType, count, widthIn, heightIn)
         val tile = buildPassportTile(croppedPhoto, widthIn, heightIn, dpi, bgColor, strokeColor, strokeWidthDpLike)
         val pm = ctx.getSystemService(Context.PRINT_SERVICE) as PrintManager
-        val media = when (sheetType) {
-            PassportSheetType.FOUR_BY_SIX -> PrintAttributes.MediaSize.NA_INDEX_4X6.asLandscape()
-            else -> PrintAttributes.MediaSize.ISO_A4
-        }
+        val media = PrintAttributes.MediaSize.ISO_A4
         val attrs = PrintAttributes.Builder()
             .setMediaSize(media)
             .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
