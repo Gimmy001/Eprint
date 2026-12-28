@@ -58,6 +58,7 @@ fun CropScreen(source: Bitmap, onCancel: () -> Unit, onAuto: () -> Unit, onDone:
     var pan by remember { mutableStateOf(Offset.Zero) }
     var filter by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
+    var crosshairQuadLoupe by remember { mutableStateOf(true) }
     val colors = MaterialTheme.colorScheme
     BackHandler(onBack = onCancel)
 
@@ -104,6 +105,32 @@ fun CropScreen(source: Bitmap, onCancel: () -> Unit, onAuto: () -> Unit, onDone:
                 ) {
                     Box(Modifier.padding(horizontal = 14.dp, vertical = 7.dp)) {
                         Icon(Icons.Default.ZoomIn, contentDescription = "Zoom in", modifier = Modifier.size(18.dp))
+                    }
+                }
+                // Compact loupe style switch: + corner crosshair lines vs classic rounded-corner lens
+                Surface(
+                    onClick = {
+                        crosshairQuadLoupe = !crosshairQuadLoupe
+                        Toast.makeText(
+                            ctx,
+                            if (crosshairQuadLoupe) "Lens: + Corner Lines" else "Lens: Round Corner",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (crosshairQuadLoupe) Color(0xFF0F766E) else colors.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (crosshairQuadLoupe) Color(0xFF2DD4BF) else colors.outline.copy(alpha = 0.5f)
+                    )
+                ) {
+                    Box(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                        Icon(
+                            if (crosshairQuadLoupe) Icons.Default.Add else Icons.Default.CropFree,
+                            contentDescription = "Switch lens guide",
+                            tint = if (crosshairQuadLoupe) Color.White else colors.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -216,12 +243,30 @@ fun CropScreen(source: Bitmap, onCancel: () -> Unit, onAuto: () -> Unit, onDone:
                     drawRect(Color.Black)
                     withTransform({
                         translate(at.x - c.x * s * 3, at.y - c.y * s * 3); scale(s * 3, s * 3, Offset.Zero)
-                    }) { drawImage(image, colorFilter = cf) }
+                    }) {
+                        drawImage(image, colorFilter = cf)
+                        if (crosshairQuadLoupe) {
+                            val zQuad = Path().apply {
+                                moveTo(corners[0].x, corners[0].y)
+                                corners.drop(1).forEach { lineTo(it.x, it.y) }
+                                close()
+                            }
+                            drawPath(zQuad, Color.White, style = Stroke(3.2.dp.toPx() / (s * 3)))
+                            drawPath(zQuad, accent, style = Stroke(1.8.dp.toPx() / (s * 3)))
+                        }
+                    }
+                    if (crosshairQuadLoupe) {
+                        // Full-diameter crisp thin + crosshair right through exact corner vertex
+                        drawLine(Color(0xCC2DD4BF), Offset(at.x - r, at.y), Offset(at.x + r, at.y), 1.dp.toPx())
+                        drawLine(Color(0xCC2DD4BF), Offset(at.x, at.y - r), Offset(at.x, at.y + r), 1.dp.toPx())
+                    }
                 }
                 drawCircle(Color.White, r, at, style = Stroke(3.dp.toPx()))
-                val x = Offset(16.dp.toPx(), 0f); val y = Offset(0f, 16.dp.toPx())
-                drawLine(Color.Red, at - x, at + x, 1.dp.toPx())
-                drawLine(Color.Red, at - y, at + y, 1.dp.toPx())
+                if (!crosshairQuadLoupe) {
+                    val x = Offset(16.dp.toPx(), 0f); val y = Offset(0f, 16.dp.toPx())
+                    drawLine(Color.Red, at - x, at + x, 1.dp.toPx())
+                    drawLine(Color.Red, at - y, at + y, 1.dp.toPx())
+                }
             }
         }
     }

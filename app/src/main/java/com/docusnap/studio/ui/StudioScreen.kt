@@ -39,12 +39,15 @@ fun StudioScreen(
     cards: List<Bitmap?>,
     onPick: (Int) -> Unit,
     onScan: (Int) -> Unit,
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    title: String = "ID Card A4 Print",
+    initialDpi: Int = 300
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var copies by rememberSaveable { mutableIntStateOf(1) }
+    var dpi by rememberSaveable { mutableIntStateOf(initialDpi) }
     var cut by rememberSaveable { mutableStateOf(true) }
     var largeFill by rememberSaveable { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -57,17 +60,17 @@ fun StudioScreen(
     BackHandler(onBack = onBack)
 
     fun export(pdf: Boolean) {
-        val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill
+        val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill; val selDpi = dpi
         busy = true
         scope.launch {
             val message = try {
                 withContext(Dispatchers.IO) {
                     save(ctx, pdf) {
                         if (pdf) writePdf(it, snapshot, n, lines, fill)
-                        else writeJpg(it, snapshot, n, lines, fill)
+                        else writeJpg(it, snapshot, n, lines, fill, selDpi)
                     }
                 }
-                if (pdf) "Saved to Download/Eprint" else "Saved to Pictures/Eprint"
+                if (pdf) "Saved $selDpi DPI PDF to Download/Eprint" else "Saved $selDpi DPI JPG to Pictures/Eprint"
             } catch (e: Exception) { "Could not save. Check free storage and try again." }
             busy = false
             Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
@@ -121,7 +124,7 @@ fun StudioScreen(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(16.dp))
-                        Text("ID Card A4 Print", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 // Crisp boxed floating preview toolbar
@@ -241,8 +244,8 @@ fun StudioScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                if (largeFill) "A4 • 300 DPI • Large Print (Tight Margins)"
-                                else "A4 • 300 DPI • Exact Card Size (85.6 × 54 mm)",
+                                if (largeFill) "A4 • $dpi DPI (${PdfCardSlicerEngine.sheetPixelLabel(dpi)}) • Large Print"
+                                else "A4 • $dpi DPI (${PdfCardSlicerEngine.sheetPixelLabel(dpi)}) • 85.6 × 54 mm",
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.onSurfaceVariant
                             )
@@ -258,7 +261,7 @@ fun StudioScreen(
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Box(
-                                            modifier = Modifier.padding(vertical = 12.dp),
+                                            modifier = Modifier.padding(vertical = 10.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
@@ -266,6 +269,31 @@ fun StudioScreen(
                                                 fontWeight = FontWeight.ExtraBold,
                                                 fontSize = 15.sp,
                                                 color = if (selected) Color.White else colors.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Text("Print Quality (DPI)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(300, 600, 900, 1200).forEach { d ->
+                                    val selected = dpi == d
+                                    Surface(
+                                        onClick = { dpi = d },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) Color(0xFFF59E0B) else colors.surface,
+                                        border = BorderStroke(1.2.dp, if (selected) Color(0xFFFDE68A) else colors.outline.copy(alpha = 0.5f)),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "$d",
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 12.5.sp,
+                                                color = if (selected) Color(0xFF1C1917) else colors.onSurface
                                             )
                                         }
                                     }
@@ -362,8 +390,8 @@ fun StudioScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill
-                            printPdf(ctx) { writePdf(it, snapshot, n, lines, fill) }
+                            val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill; val selDpi = dpi
+                            printPdf(ctx, selDpi) { writePdf(it, snapshot, n, lines, fill) }
                         },
                         enabled = ready,
                         shape = RoundedCornerShape(12.dp),

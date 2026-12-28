@@ -73,11 +73,59 @@ fun writePdf(out: OutputStream, cards: List<Bitmap?>, copies: Int, cut: Boolean,
     } finally { doc.close() }
 }
 
-fun writeJpg(out: OutputStream, cards: List<Bitmap?>, copies: Int, cut: Boolean, largeFill: Boolean = false) {
+private fun injectSheetJpegDpi(jpeg: ByteArray, dpi: Int): ByteArray {
+    val safeDpi = dpi.coerceIn(72, 2400)
+    val hi = ((safeDpi shr 8) and 0xFF).toByte()
+    val lo = (safeDpi and 0xFF).toByte()
+    if (jpeg.size >= 20 &&
+        jpeg[0] == 0xFF.toByte() && jpeg[1] == 0xD8.toByte() &&
+        jpeg[2] == 0xFF.toByte() && jpeg[3] == 0xE0.toByte() &&
+        jpeg[6] == 'J'.code.toByte() && jpeg[7] == 'F'.code.toByte() &&
+        jpeg[8] == 'I'.code.toByte() && jpeg[9] == 'F'.code.toByte()
+    ) {
+        val out = jpeg.copyOf()
+        out[13] = 1
+        out[14] = hi; out[15] = lo
+        out[16] = hi; out[17] = lo
+        return out
+    }
+    if (jpeg.size >= 2 && jpeg[0] == 0xFF.toByte() && jpeg[1] == 0xD8.toByte()) {
+        val app0 = byteArrayOf(
+            0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10,
+            'J'.code.toByte(), 'F'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 0x00,
+            0x01, 0x01, 0x01, hi, lo, hi, lo, 0x00, 0x00
+        )
+        return byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + app0 + jpeg.copyOfRange(2, jpeg.size)
+    }
+    return jpeg
+}
+
+fun writeJpg(out: OutputStream, cards: List<Bitmap?>, copies: Int, cut: Boolean, largeFill: Boolean = false, dpi: Int = 300) {
+    val tryDpis = listOf(dpi, 600, 450, 300).distinct().filter { it <= dpi }
+    for (d in tryDpis) {
+        val cw = ((A4W / 300f) * d).toInt().coerceAtLeast(100)
+        val ch = ((A4H / 300f) * d).toInt().coerceAtLeast(100)
+        if (cw.toLong() * ch.toLong() > 40_000_000L && d > 300) continue
+        try {
+            val b = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
+            val cv = Canvas(b)
+            cv.scale(cw.toFloat() / A4W, ch.toFloat() / A4H)
+            drawSheet(cv, cards, copies, cut, largeFill)
+            val baos = java.io.ByteArrayOutputStream()
+            b.compress(Bitmap.CompressFormat.JPEG, 96, baos)
+            b.recycle()
+            out.write(injectSheetJpegDpi(baos.toByteArray(), d))
+            return
+        } catch (_: OutOfMemoryError) {
+            System.gc()
+        }
+    }
     val b = Bitmap.createBitmap(A4W, A4H, Bitmap.Config.ARGB_8888)
     drawSheet(Canvas(b), cards, copies, cut, largeFill)
-    b.compress(Bitmap.CompressFormat.JPEG, 95, out)
+    val baos = java.io.ByteArrayOutputStream()
+    b.compress(Bitmap.CompressFormat.JPEG, 95, baos)
     b.recycle()
+    out.write(injectSheetJpegDpi(baos.toByteArray(), 300))
 }
 
 fun save(ctx: Context, pdf: Boolean, write: (OutputStream) -> Unit) {
@@ -101,7 +149,7 @@ fun save(ctx: Context, pdf: Boolean, write: (OutputStream) -> Unit) {
 }
 
 /** Sends a true A4 PDF to the system print dialog, with no fit-to-page shrinking. */
-fun printPdf(ctx: Context, write: (OutputStream) -> Unit) {
+fun printPdf(ctx: Context, dpi: Int = 300, write: (OutputStream) -> Unit) {
     val adapter = object : PrintDocumentAdapter() {
         override fun onLayout(old: PrintAttributes?, new: PrintAttributes, signal: CancellationSignal?, cb: LayoutResultCallback, extras: Bundle?) {
             cb.onLayoutFinished(PrintDocumentInfo.Builder("Eprint.pdf").setPageCount(1).build(), true)
@@ -116,6 +164,7 @@ fun printPdf(ctx: Context, write: (OutputStream) -> Unit) {
     val attrs = PrintAttributes.Builder()
         .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
         .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+        .setResolution(PrintAttributes.Resolution("eprint", "Eprint $dpi DPI", dpi, dpi))
         .build()
     ctx.getSystemService(PrintManager::class.java).print("Eprint", adapter, attrs)
 }

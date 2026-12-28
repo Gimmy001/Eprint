@@ -20,12 +20,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import com.docusnap.studio.core.SlicerCardType
 import com.docusnap.studio.core.loadBitmap
 import com.docusnap.studio.scan.rememberScanner
 import com.docusnap.studio.ui.BgRemoverScreen
 import com.docusnap.studio.ui.CropScreen
 import com.docusnap.studio.ui.HomeScreen
 import com.docusnap.studio.ui.PassportPhotoScreen
+import com.docusnap.studio.ui.PdfCardSlicerScreen
 import com.docusnap.studio.ui.StudioScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -143,6 +145,15 @@ private fun App(
         }
         activeTool == "passport_photo" -> {
             PassportPhotoScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "eaadhaar_slicer" -> {
+            PdfCardSlicerScreen(SlicerCardType.AADHAAR, onBack = { activeTool = "home" })
+        }
+        activeTool == "epan_slicer" -> {
+            PdfCardSlicerScreen(SlicerCardType.PAN, onBack = { activeTool = "home" })
+        }
+        activeTool == "evoter_slicer" -> {
+            PdfCardSlicerScreen(SlicerCardType.VOTER, onBack = { activeTool = "home" })
         }
         else -> {
             HomeScreen(
