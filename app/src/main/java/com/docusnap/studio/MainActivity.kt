@@ -25,6 +25,7 @@ import com.docusnap.studio.scan.rememberScanner
 import com.docusnap.studio.ui.BgRemoverScreen
 import com.docusnap.studio.ui.CropScreen
 import com.docusnap.studio.ui.HomeScreen
+import com.docusnap.studio.ui.PassportPhotoScreen
 import com.docusnap.studio.ui.StudioScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -139,6 +140,9 @@ private fun App(
         }
         activeTool == "bg_eraser" -> {
             BgRemoverScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "passport_photo" -> {
+            PassportPhotoScreen(onBack = { activeTool = "home" })
         }
         else -> {
             HomeScreen(

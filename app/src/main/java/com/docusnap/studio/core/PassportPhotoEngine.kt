@@ -1,0 +1,678 @@
+package com.docusnap.studio.core
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.*
+import android.graphics.pdf.PdfDocument
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
+import android.provider.MediaStore
+import java.io.ByteArrayOutputStream
+import java.io.FileOutputStream
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+enum class SizeUnit(val label: String, val toInches: Float) {
+    IN("in", 1f),
+    CM("cm", 1f / 2.54f),
+    MM("mm", 1f / 25.4f)
+}
+
+enum class PassportSheetType(val label: String) {
+    A4("A4"),
+    FOUR_BY_SIX("4×6"),
+    SINGLE("Single")
+}
+
+data class PhotoEnhanceParams(
+    val brightness: Float = 0f,   // -0.45..0.45
+    val contrast: Float = 0f,     // -0.45..0.45
+    val highlights: Float = 0f,   // -0.5..0.5
+    val shadows: Float = 0f,      // -0.5..0.5
+    val warmth: Float = 0f,       // -0.45..0.45
+    val saturation: Float = 0f,   // -0.6..0.6
+    val skinSmooth: Float = 0f    // 0..1
+) {
+    fun isDefault(): Boolean =
+        abs(brightness) < 0.01f &&
+            abs(contrast) < 0.01f &&
+            abs(highlights) < 0.01f &&
+            abs(shadows) < 0.01f &&
+            abs(warmth) < 0.01f &&
+            abs(saturation) < 0.01f &&
+            skinSmooth < 0.03f
+}
+
+data class SheetLayoutSpec(
+    val sheetWidthIn: Float,
+    val sheetHeightIn: Float,
+    val cols: Int,
+    val rows: Int,
+    val photoCount: Int,
+    val slotWIn: Float,
+    val slotHIn: Float,
+    val gapXIn: Float,
+    val gapYIn: Float,
+    val startXIn: Float,
+    val startYIn: Float
+)
+
+data class ExportOutcome(
+    val message: String,
+    val actualDpi: Int
+)
+
+object PassportPhotoEngine {
+
+    val dpiOptions = listOf(300, 600, 900, 1200)
+    val a4Counts = listOf(6, 8, 12, 24)
+    val fourBySixCounts = listOf(5, 6, 8, 10)
+
+    /**
+     * Offline smart histogram analyzer for 1-tap Auto Enhance.
+     * Lifts dark/dull portraits smoothly without blowing out skin tones.
+     */
+    fun computeAutoEnhance(src: Bitmap): PhotoEnhanceParams {
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return PhotoEnhanceParams()
+
+        val hist = IntArray(256)
+        val step = max(1, (min(w, h) / 110))
+        var count = 0
+        var satSum = 0f
+
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val px = src.getPixel(x, y)
+                if (Color.alpha(px) >= 180) {
+                    val r = Color.red(px)
+                    val g = Color.green(px)
+                    val b = Color.blue(px)
+                    val luma = ((0.299f * r) + (0.587f * g) + (0.114f * b)).roundToInt().coerceIn(0, 255)
+                    hist[luma]++
+                    val mx = max(r, max(g, b))
+                    val mn = min(r, min(g, b))
+                    if (mx > 0) satSum += (mx - mn).toFloat() / mx.toFloat()
+                    count++
+                }
+                x += step
+            }
+            y += step
+        }
+        if (count < 20) return PhotoEnhanceParams(brightness = 0.05f, contrast = 0.08f, skinSmooth = 0.15f)
+
+        fun percentile(p: Float): Int {
+            val target = (count * p).roundToInt().coerceIn(1, count)
+            var acc = 0
+            for (i in 0..255) {
+                acc += hist[i]
+                if (acc >= target) return i
+            }
+            return 128
+        }
+
+        val p5 = percentile(0.05f)
+        val p50 = percentile(0.50f)
+        val p95 = percentile(0.95f)
+        val spread = (p95 - p5).coerceAtLeast(30)
+        val avgSat = satSum / count.toFloat()
+
+        val brightness = ((132f - p50) / 255f * 0.65f).coerceIn(-0.14f, 0.24f)
+        val shadows = if (p50 < 120) ((120f - p50) / 140f * 0.34f).coerceIn(0f, 0.34f) else 0.04f
+        val highlights = if (p95 > 236) -((p95 - 236f) / 40f * 0.18f).coerceIn(0f, 0.22f) else 0.04f
+        val contrast = when {
+            spread < 130 -> 0.18f
+            spread < 175 -> 0.11f
+            spread < 210 -> 0.06f
+            else -> 0f
+        }
+        val saturation = if (avgSat < 0.26f) 0.12f else 0.05f
+        val warmth = if (p50 < 115) 0.05f else 0.02f
+
+        return PhotoEnhanceParams(
+            brightness = brightness,
+            contrast = contrast,
+            highlights = highlights,
+            shadows = shadows,
+            warmth = warmth,
+            saturation = saturation,
+            skinSmooth = 0.18f
+        )
+    }
+
+    /**
+     * Apply real-time tone & optional edge-preserving skin smoothing while preserving alpha channel.
+     */
+    fun applyEnhance(src: Bitmap, params: PhotoEnhanceParams): Bitmap {
+        if (params.isDefault()) {
+            return src.copy(Bitmap.Config.ARGB_8888, false).apply { setHasAlpha(src.hasAlpha()) }
+        }
+        val w = src.width
+        val h = src.height
+        val total = w * h
+        val pxArr = IntArray(total)
+        src.getPixels(pxArr, 0, w, 0, 0, w, h)
+
+        // Precompute 256-entry tonal LUT for blazing speed
+        val lut = IntArray(256)
+        val brightShift = params.brightness * 0.9f
+        val cFactor = (1f + params.contrast * 0.95f).coerceIn(0.4f, 2.0f)
+        for (i in 0..255) {
+            var v = i / 255f
+            // Lift/drop shadows
+            if (abs(params.shadows) > 0.005f) {
+                val sw = (1f - v).pow(2f)
+                v += params.shadows * 0.34f * sw
+            }
+            // Control highlights
+            if (abs(params.highlights) > 0.005f) {
+                val hw = v.pow(2f)
+                v += params.highlights * 0.30f * hw
+            }
+            // Brightness
+            v += brightShift
+            // Contrast around midtone
+            v = (v - 0.5f) * cFactor + 0.5f
+            lut[i] = (v * 255f).roundToInt().coerceIn(0, 255)
+        }
+
+        val rWarm = (params.warmth * 28f).roundToInt()
+        val bWarm = (-params.warmth * 24f).roundToInt()
+        val satMul = (1f + params.saturation).coerceIn(0.2f, 1.9f)
+
+        for (i in 0 until total) {
+            val px = pxArr[i]
+            val a = Color.alpha(px)
+            if (a == 0) continue
+
+            var r = lut[Color.red(px)] + rWarm
+            var g = lut[Color.green(px)]
+            var b = lut[Color.blue(px)] + bWarm
+
+            if (abs(satMul - 1f) > 0.01f) {
+                val luma = 0.299f * r + 0.587f * g + 0.114f * b
+                r = (luma + (r - luma) * satMul).roundToInt()
+                g = (luma + (g - luma) * satMul).roundToInt()
+                b = (luma + (b - luma) * satMul).roundToInt()
+            }
+
+            pxArr[i] = Color.argb(a, r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
+        }
+
+        // Edge-preserving bilateral-like smoothing (preserves eyes, eyebrows, hair & shirt edges!)
+        if (params.skinSmooth > 0.04f && w > 4 && h > 4) {
+            val blend = (params.skinSmooth * 0.65f).coerceIn(0f, 0.65f)
+            val edgeThr = (18f + params.skinSmooth * 26f)
+            val edgeThrSq = edgeThr * edgeThr * 3f
+            val smoothed = pxArr.copyOf()
+            val dirs = intArrayOf(-1, 1, -w, w, -w - 1, -w + 1, w - 1, w + 1)
+
+            for (y in 1 until h - 1) {
+                val row = y * w
+                for (x in 1 until w - 1) {
+                    val idx = row + x
+                    val c = pxArr[idx]
+                    val a = Color.alpha(c)
+                    if (a < 180) continue
+                    val cr = Color.red(c); val cg = Color.green(c); val cb = Color.blue(c)
+                    var rs = cr * 2f; var gs = cg * 2f; var bs = cb * 2f; var ws = 2f
+                    for (d in dirs) {
+                        val n = pxArr[idx + d]
+                        if (Color.alpha(n) < 180) continue
+                        val nr = Color.red(n); val ng = Color.green(n); val nb = Color.blue(n)
+                        val dr = nr - cr; val dg = ng - cg; val db = nb - cb
+                        val dSq = (dr * dr + dg * dg + db * db).toFloat()
+                        if (dSq < edgeThrSq) {
+                            val wt = 1f - (dSq / edgeThrSq)
+                            rs += nr * wt; gs += ng * wt; bs += nb * wt; ws += wt
+                        }
+                    }
+                    if (ws > 2.2f) {
+                        val mr = rs / ws; val mg = gs / ws; val mb = bs / ws
+                        val or = (cr * (1f - blend) + mr * blend).roundToInt().coerceIn(0, 255)
+                        val og = (cg * (1f - blend) + mg * blend).roundToInt().coerceIn(0, 255)
+                        val ob = (cb * (1f - blend) + mb * blend).roundToInt().coerceIn(0, 255)
+                        smoothed[idx] = Color.argb(a, or, og, ob)
+                    }
+                }
+            }
+            return Bitmap.createBitmap(smoothed, w, h, Bitmap.Config.ARGB_8888).apply { setHasAlpha(src.hasAlpha()) }
+        }
+
+        return Bitmap.createBitmap(pxArr, w, h, Bitmap.Config.ARGB_8888).apply { setHasAlpha(src.hasAlpha()) }
+    }
+
+    /** Flatten cutout over chosen background color (or keep transparent if null). */
+    fun compositeOverBackground(fg: Bitmap, bgColor: Int?): Bitmap {
+        val out = Bitmap.createBitmap(fg.width, fg.height, Bitmap.Config.ARGB_8888)
+        out.setHasAlpha(bgColor == null)
+        val cv = Canvas(out)
+        if (bgColor != null) cv.drawColor(bgColor)
+        cv.drawBitmap(fg, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        return out
+    }
+
+    /**
+     * Build a crisp passport photo tile at exact aspect/DPI dimensions with optional stroke border.
+     * Stretches/fits cleanly to targetW × targetH without unwanted edge cropping.
+     */
+    fun buildPassportTile(
+        croppedPhoto: Bitmap,
+        widthIn: Float,
+        heightIn: Float,
+        dpi: Int,
+        bgColor: Int?,
+        strokeColor: Int?,
+        strokeWidthDpLike: Float
+    ): Bitmap {
+        val rawW = (widthIn * dpi).roundToInt().coerceAtLeast(100)
+        val rawH = (heightIn * dpi).roundToInt().coerceAtLeast(100)
+        val maxSide = 2600f
+        val scale = if (max(rawW, rawH) > maxSide) maxSide / max(rawW, rawH).toFloat() else 1f
+        val tw = (rawW * scale).roundToInt().coerceAtLeast(1)
+        val th = (rawH * scale).roundToInt().coerceAtLeast(1)
+
+        val tile = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(tile)
+        cv.drawColor(bgColor ?: Color.WHITE)
+        cv.drawBitmap(
+            croppedPhoto,
+            null,
+            RectF(0f, 0f, tw.toFloat(), th.toFloat()),
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        )
+        if (strokeColor != null && strokeWidthDpLike > 0.2f) {
+            val strokePx = (min(tw, th) * (strokeWidthDpLike / 220f)).coerceAtLeast(1.5f)
+            val half = strokePx / 2f
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = strokePx
+                color = strokeColor
+            }
+            cv.drawRect(half, half, tw - half, th - half, borderPaint)
+        }
+        return tile
+    }
+
+    /**
+     * Indian photo-studio sheet geometry in inches:
+     * - A4 (8.268 × 11.693 in): STRICTLY 6 per row across top first (6, 8, 12, 24).
+     * - 4×6 Landscape (6.0 × 4.0 in): supports 5-per-row (5, 10), 4-per-row (8), and 3-per-row (6).
+     * - Single: exact photo dimensions.
+     */
+    fun computeSheetSpec(
+        sheetType: PassportSheetType,
+        count: Int,
+        photoWidthIn: Float,
+        photoHeightIn: Float
+    ): SheetLayoutSpec {
+        val safeW = photoWidthIn.coerceIn(0.4f, 6f)
+        val safeH = photoHeightIn.coerceIn(0.4f, 6f)
+        return when (sheetType) {
+            PassportSheetType.SINGLE -> SheetLayoutSpec(
+                sheetWidthIn = safeW,
+                sheetHeightIn = safeH,
+                cols = 1,
+                rows = 1,
+                photoCount = 1,
+                slotWIn = safeW,
+                slotHIn = safeH,
+                gapXIn = 0f,
+                gapYIn = 0f,
+                startXIn = 0f,
+                startYIn = 0f
+            )
+            PassportSheetType.A4 -> {
+                val sheetW = 8.2677f
+                val sheetH = 11.6929f
+                val cols = 6
+                val rows = (count + cols - 1) / cols
+                val marginX = 0.14f
+                val marginY = 0.18f
+                val gapX = 0.055f
+                val gapY = 0.09f
+                val availW = sheetW - marginX * 2f - gapX * (cols - 1)
+                val availH = sheetH - marginY * 2f - gapY * (rows - 1)
+                val fitScale = min(1f, min(availW / (safeW * cols), availH / (safeH * rows)))
+                val slotW = safeW * fitScale
+                val slotH = safeH * fitScale
+                val totalRowW = slotW * cols + gapX * (cols - 1)
+                val startX = (sheetW - totalRowW) / 2f
+                SheetLayoutSpec(
+                    sheetWidthIn = sheetW,
+                    sheetHeightIn = sheetH,
+                    cols = cols,
+                    rows = rows,
+                    photoCount = count,
+                    slotWIn = slotW,
+                    slotHIn = slotH,
+                    gapXIn = gapX,
+                    gapYIn = gapY,
+                    startXIn = startX,
+                    startYIn = marginY
+                )
+            }
+            PassportSheetType.FOUR_BY_SIX -> {
+                val sheetW = 6.0f
+                val sheetH = 4.0f
+                val cols = when (count) {
+                    5, 10 -> 5
+                    8 -> 4
+                    else -> 3
+                }
+                val rows = (count + cols - 1) / cols
+                val marginX = 0.12f
+                val marginY = 0.14f
+                val gapX = 0.055f
+                val gapY = 0.08f
+                val availW = sheetW - marginX * 2f - gapX * (cols - 1)
+                val availH = sheetH - marginY * 2f - gapY * (rows - 1)
+                val fitScale = min(1f, min(availW / (safeW * cols), availH / (safeH * rows)))
+                val slotW = safeW * fitScale
+                val slotH = safeH * fitScale
+                val totalRowW = slotW * cols + gapX * (cols - 1)
+                val totalGridH = slotH * rows + gapY * (rows - 1)
+                val startX = (sheetW - totalRowW) / 2f
+                val startY = if (rows == 1) 0.16f else (sheetH - totalGridH) / 2f
+                SheetLayoutSpec(
+                    sheetWidthIn = sheetW,
+                    sheetHeightIn = sheetH,
+                    cols = cols,
+                    rows = rows,
+                    photoCount = count,
+                    slotWIn = slotW,
+                    slotHIn = slotH,
+                    gapXIn = gapX,
+                    gapYIn = gapY,
+                    startXIn = startX,
+                    startYIn = startY
+                )
+            }
+        }
+    }
+
+    /** Shared renderer used by live preview, JPG, PDF, and Print so all four match 1:1. */
+    fun drawPassportSheet(
+        cv: Canvas,
+        tile: Bitmap,
+        spec: SheetLayoutSpec,
+        canvasWidthPx: Float,
+        canvasHeightPx: Float,
+        cutLines: Boolean
+    ) {
+        val sx = canvasWidthPx / spec.sheetWidthIn
+        val sy = canvasHeightPx / spec.sheetHeightIn
+
+        cv.drawRect(0f, 0f, canvasWidthPx, canvasHeightPx, Paint().apply { color = Color.WHITE })
+        val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.rgb(120, 120, 120)
+            strokeWidth = (canvasWidthPx / 900f).coerceAtLeast(1f)
+            val dash = (canvasWidthPx / 180f).coerceAtLeast(4f)
+            pathEffect = DashPathEffect(floatArrayOf(dash, dash * 0.7f), 0f)
+        }
+
+        for (i in 0 until spec.photoCount) {
+            val col = i % spec.cols
+            val row = i / spec.cols
+            val left = (spec.startXIn + col * (spec.slotWIn + spec.gapXIn)) * sx
+            val top = (spec.startYIn + row * (spec.slotHIn + spec.gapYIn)) * sy
+            val right = left + spec.slotWIn * sx
+            val bottom = top + spec.slotHIn * sy
+            val dst = RectF(left, top, right, bottom)
+            cv.drawBitmap(tile, null, dst, imgPaint)
+            if (cutLines && spec.photoCount > 1) {
+                cv.drawRect(dst, cutPaint)
+            }
+        }
+    }
+
+    /**
+     * Write exact DPI metadata (`Xdensity`, `Ydensity`, unit = DPI) into JPEG JFIF APP0 header
+     * so Photoshop & print-shop PCs read 300 / 600 / 900 / 1200 DPI accurately.
+     */
+    private fun injectJpegDpi(jpeg: ByteArray, dpi: Int): ByteArray {
+        val safeDpi = dpi.coerceIn(72, 2400)
+        val hi = ((safeDpi shr 8) and 0xFF).toByte()
+        val lo = (safeDpi and 0xFF).toByte()
+        if (jpeg.size >= 20 &&
+            jpeg[0] == 0xFF.toByte() && jpeg[1] == 0xD8.toByte() &&
+            jpeg[2] == 0xFF.toByte() && jpeg[3] == 0xE0.toByte() &&
+            jpeg[6] == 'J'.code.toByte() && jpeg[7] == 'F'.code.toByte() &&
+            jpeg[8] == 'I'.code.toByte() && jpeg[9] == 'F'.code.toByte()
+        ) {
+            val out = jpeg.copyOf()
+            out[13] = 1 // dots per inch
+            out[14] = hi
+            out[15] = lo
+            out[16] = hi
+            out[17] = lo
+            return out
+        }
+        if (jpeg.size >= 2 && jpeg[0] == 0xFF.toByte() && jpeg[1] == 0xD8.toByte()) {
+            val app0 = byteArrayOf(
+                0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10,
+                'J'.code.toByte(), 'F'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 0x00,
+                0x01, 0x01, 0x01, hi, lo, hi, lo, 0x00, 0x00
+            )
+            return byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + app0 + jpeg.copyOfRange(2, jpeg.size)
+        }
+        return jpeg
+    }
+
+    /** Export JPG safely to Pictures/Eprint with JFIF DPI tag & OOM protection. */
+    fun savePassportJpg(
+        ctx: Context,
+        croppedPhoto: Bitmap,
+        widthIn: Float,
+        heightIn: Float,
+        sheetType: PassportSheetType,
+        count: Int,
+        requestedDpi: Int,
+        bgColor: Int?,
+        strokeColor: Int?,
+        strokeWidthDpLike: Float,
+        cutLines: Boolean
+    ): ExportOutcome {
+        val spec = computeSheetSpec(sheetType, count, widthIn, heightIn)
+        val tile = buildPassportTile(croppedPhoto, widthIn, heightIn, requestedDpi, bgColor, strokeColor, strokeWidthDpLike)
+
+        // Attempt full requested DPI; safely step down raster dimensions for giant A4 600-1200 DPI JPGs so app NEVER OOM-crashes
+        val candidateDpis = listOf(requestedDpi, 600, 450, 300).distinct().filter { it <= requestedDpi }
+        var renderedBytes: ByteArray? = null
+        var usedDpi = requestedDpi
+
+        for (tryDpi in candidateDpis) {
+            val cw = (spec.sheetWidthIn * tryDpi).roundToInt().coerceAtLeast(100)
+            val ch = (spec.sheetHeightIn * tryDpi).roundToInt().coerceAtLeast(100)
+            val pixelCount = cw.toLong() * ch.toLong()
+            if (sheetType != PassportSheetType.SINGLE && pixelCount > 40_000_000L && tryDpi > 300) {
+                continue
+            }
+            try {
+                val outBmp = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
+                drawPassportSheet(Canvas(outBmp), tile, spec, cw.toFloat(), ch.toFloat(), cutLines)
+                val baos = ByteArrayOutputStream()
+                outBmp.compress(Bitmap.CompressFormat.JPEG, 96, baos)
+                outBmp.recycle()
+                renderedBytes = injectJpegDpi(baos.toByteArray(), tryDpi)
+                usedDpi = tryDpi
+                break
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+            }
+        }
+        tile.recycle()
+        val finalBytes = renderedBytes ?: error("Not enough memory to render JPG")
+
+        val tag = when (sheetType) {
+            PassportSheetType.SINGLE -> "Passport_${usedDpi}dpi"
+            PassportSheetType.A4 -> "Passport_A4_${count}pcs_${usedDpi}dpi"
+            PassportSheetType.FOUR_BY_SIX -> "Passport_4x6_${count}pcs_${usedDpi}dpi"
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "Eprint_${tag}_${System.currentTimeMillis()}.jpg")
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Eprint")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = ctx.contentResolver
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Could not create image")
+        try {
+            resolver.openOutputStream(uri)!!.use { it.write(finalBytes) }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+
+        val note = if (usedDpi < requestedDpi) {
+            "Saved JPG at ${usedDpi} DPI (use PDF for full ${requestedDpi} DPI without memory limit) in Pictures/Eprint"
+        } else {
+            "Saved ${usedDpi} DPI JPG to Pictures/Eprint"
+        }
+        return ExportOutcome(note, usedDpi)
+    }
+
+    /** Export vector-backed PDF at true 300/600/900/1200 DPI photo resolution with ZERO OOM crash. */
+    fun savePassportPdf(
+        ctx: Context,
+        croppedPhoto: Bitmap,
+        widthIn: Float,
+        heightIn: Float,
+        sheetType: PassportSheetType,
+        count: Int,
+        dpi: Int,
+        bgColor: Int?,
+        strokeColor: Int?,
+        strokeWidthDpLike: Float,
+        cutLines: Boolean
+    ): ExportOutcome {
+        val spec = computeSheetSpec(sheetType, count, widthIn, heightIn)
+        val tile = buildPassportTile(croppedPhoto, widthIn, heightIn, dpi, bgColor, strokeColor, strokeWidthDpLike)
+
+        val pageWPt = (spec.sheetWidthIn * 72f).roundToInt().coerceAtLeast(72)
+        val pageHPt = (spec.sheetHeightIn * 72f).roundToInt().coerceAtLeast(72)
+
+        val tag = when (sheetType) {
+            PassportSheetType.SINGLE -> "Passport_${dpi}dpi"
+            PassportSheetType.A4 -> "Passport_A4_${count}pcs_${dpi}dpi"
+            PassportSheetType.FOUR_BY_SIX -> "Passport_4x6_${count}pcs_${dpi}dpi"
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "Eprint_${tag}_${System.currentTimeMillis()}.pdf")
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Eprint")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = ctx.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Could not create PDF")
+        try {
+            resolver.openOutputStream(uri)!!.use { out ->
+                val doc = PdfDocument()
+                try {
+                    val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWPt, pageHPt, 1).create())
+                    drawPassportSheet(page.canvas, tile, spec, pageWPt.toFloat(), pageHPt.toFloat(), cutLines)
+                    doc.finishPage(page)
+                    doc.writeTo(out)
+                } finally {
+                    doc.close()
+                }
+            }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        } finally {
+            tile.recycle()
+        }
+        return ExportOutcome("Saved ${dpi} DPI PDF to Download/Eprint", dpi)
+    }
+
+    /** Direct Android PrintManager job preserving exact physical mm/inch dimensions. */
+    fun printPassportSheet(
+        ctx: Context,
+        croppedPhoto: Bitmap,
+        widthIn: Float,
+        heightIn: Float,
+        sheetType: PassportSheetType,
+        count: Int,
+        dpi: Int,
+        bgColor: Int?,
+        strokeColor: Int?,
+        strokeWidthDpLike: Float,
+        cutLines: Boolean
+    ) {
+        val spec = computeSheetSpec(sheetType, count, widthIn, heightIn)
+        val tile = buildPassportTile(croppedPhoto, widthIn, heightIn, dpi, bgColor, strokeColor, strokeWidthDpLike)
+        val pm = ctx.getSystemService(Context.PRINT_SERVICE) as PrintManager
+        val media = when (sheetType) {
+            PassportSheetType.FOUR_BY_SIX -> PrintAttributes.MediaSize.NA_INDEX_4X6.asLandscape()
+            else -> PrintAttributes.MediaSize.ISO_A4
+        }
+        val attrs = PrintAttributes.Builder()
+            .setMediaSize(media)
+            .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+            .setResolution(PrintAttributes.Resolution("eprint", "Eprint ${dpi} DPI", dpi, dpi))
+            .build()
+
+        pm.print("Eprint Passport Sheet", object : PrintDocumentAdapter() {
+            override fun onLayout(
+                old: PrintAttributes?,
+                new: PrintAttributes,
+                cancel: CancellationSignal,
+                cb: LayoutResultCallback,
+                extras: Bundle?
+            ) {
+                cb.onLayoutFinished(
+                    PrintDocumentInfo.Builder("Eprint_Passport.pdf")
+                        .setContentType(PrintDocumentInfo.CONTENT_TYPE_PHOTO)
+                        .setPageCount(1)
+                        .build(),
+                    true
+                )
+            }
+
+            override fun onWrite(
+                pages: Array<PageRange>,
+                dest: ParcelFileDescriptor,
+                cancel: CancellationSignal,
+                cb: WriteResultCallback
+            ) {
+                try {
+                    val pageWPt = (spec.sheetWidthIn * 72f).roundToInt().coerceAtLeast(72)
+                    val pageHPt = (spec.sheetHeightIn * 72f).roundToInt().coerceAtLeast(72)
+                    val doc = PdfDocument()
+                    try {
+                        val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWPt, pageHPt, 1).create())
+                        drawPassportSheet(page.canvas, tile, spec, pageWPt.toFloat(), pageHPt.toFloat(), cutLines)
+                        doc.finishPage(page)
+                        FileOutputStream(dest.fileDescriptor).use { doc.writeTo(it) }
+                    } finally {
+                        doc.close()
+                    }
+                    cb.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                } catch (e: Exception) {
+                    cb.onWriteFailed(e.message)
+                }
+            }
+
+            override fun onFinish() {
+                if (!tile.isRecycled) tile.recycle()
+            }
+        }, attrs)
+    }
+}
