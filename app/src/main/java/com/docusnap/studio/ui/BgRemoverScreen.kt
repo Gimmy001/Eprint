@@ -2,13 +2,12 @@ package com.docusnap.studio.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
-import android.graphics.Path as AndroidPath
-import android.graphics.RectF
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -36,18 +35,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -66,10 +63,11 @@ import kotlin.math.roundToInt
 
 private enum class BgMode(val label: String, val icon: ImageVector) {
     AI_AUTO("AI Auto", Icons.Default.AutoAwesome),
-    AI_BRUSH("AI Brush", Icons.Default.AutoFixHigh),
-    COLOR_TAP("Color Tap", Icons.Default.Colorize),
-    ERASE("Erase", Icons.Default.CleaningServices),
-    RESTORE("Restore", Icons.Default.Healing)
+    AUTO_COLOR("Auto Color", Icons.Default.Colorize),
+    MAGIC("Magic", Icons.Default.AutoFixHigh),
+    MANUAL("Manual", Icons.Default.CleaningServices),
+    REPAIR("Repair", Icons.Default.Healing),
+    ZOOM("Zoom", Icons.Default.ZoomIn)
 }
 
 private data class BackdropSwatch(
@@ -93,32 +91,51 @@ fun BgRemoverScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    BackHandler(onBack = onBack)
 
     var originalBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var workingBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var subjectMask by remember { mutableStateOf<FloatArray?>(null) }
-    var subjectLayer by remember { mutableStateOf<Bitmap?>(null) }
     var renderVersion by remember { mutableIntStateOf(0) }
 
     val undoStack = remember { mutableStateListOf<ByteArray>() }
     val redoStack = remember { mutableStateListOf<ByteArray>() }
 
-    var mode by remember { mutableStateOf(BgMode.AI_AUTO) }
+    // Step 1 = Editor, Step 2 = Smooth Edge (0..5) + Save
+    var isSmoothStep by remember { mutableStateOf(false) }
+    var smoothBaseSnapshot by remember { mutableStateOf<Bitmap?>(null) }
+    var smoothPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var smoothLevel by remember { mutableIntStateOf(1) }
+
+    var mode by remember { mutableStateOf(BgMode.MAGIC) }
     var selectedBackdrop by remember { mutableStateOf(backdropSwatches.first()) }
+    var showBackdropRow by remember { mutableStateOf(false) }
     var isComparing by remember { mutableStateOf(false) }
     var isProcessing by remember { mutableStateOf(false) }
     var processingLabel by remember { mutableStateOf("") }
 
-    var brushSizePx by remember { mutableFloatStateOf(46f) }
-    var softnessPercent by remember { mutableFloatStateOf(20f) }
-    var threshold by remember { mutableFloatStateOf(30f) }
-    var cursorOffsetDp by remember { mutableFloatStateOf(46f) }
+    // Clean, intuitive tool settings
+    var cursorOffsetDp by remember { mutableFloatStateOf(44f) }
+    var manualSizePx by remember { mutableFloatStateOf(38f) }
+    var softBrush by remember { mutableStateOf(true) }
+    var magicSizePx by remember { mutableFloatStateOf(64f) }
+    var magicThreshold by remember { mutableFloatStateOf(30f) }
+    var autoThreshold by remember { mutableFloatStateOf(28f) }
 
+    // Shared transform state (always centered at 1.0x, up to 30x zoom!)
     var scale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var smoothScale by remember { mutableFloatStateOf(1f) }
+    var smoothPan by remember { mutableStateOf(Offset.Zero) }
+
     var touchAnchor by remember { mutableStateOf<Offset?>(null) }
     var targetRingPos by remember { mutableStateOf<Offset?>(null) }
+
+    BackHandler {
+        if (isSmoothStep) {
+            isSmoothStep = false
+        } else {
+            onBack()
+        }
+    }
 
     fun pushUndoAsync(snap: Bitmap) {
         scope.launch(Dispatchers.Default) {
@@ -126,31 +143,19 @@ fun BgRemoverScreen(onBack: () -> Unit) {
             snap.recycle()
             withContext(Dispatchers.Main) {
                 undoStack.add(bytes)
-                if (undoStack.size > 10) undoStack.removeAt(0)
+                if (undoStack.size > 16) undoStack.removeAt(0)
                 redoStack.clear()
             }
         }
     }
 
-    fun runAiCutout(orig: Bitmap, work: Bitmap, autoApply: Boolean) {
-        val cachedLayer = subjectLayer
-        if (cachedLayer != null) {
-            isProcessing = true
-            processingLabel = "Applying clean AI cutout..."
-            val snap = work.copy(Bitmap.Config.ARGB_8888, false)
-            scope.launch(Dispatchers.Default) {
-                pushUndoAsync(snap)
-                BgRemoverEngine.applySubjectCutout(work, cachedLayer)
-                withContext(Dispatchers.Main) {
-                    renderVersion++
-                    isProcessing = false
-                }
-            }
-            return
-        }
-
+    fun runOptionalAiCutout() {
+        val orig = originalBitmap ?: return
+        val work = workingBitmap ?: return
+        if (isProcessing) return
         isProcessing = true
         processingLabel = "Removing background with AI..."
+        val snap = work.copy(Bitmap.Config.ARGB_8888, false)
         val options = SubjectSegmenterOptions.Builder()
             .enableForegroundConfidenceMask()
             .build()
@@ -162,20 +167,20 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                     if (buf != null) {
                         val mask = BgRemoverEngine.extractConfidenceArray(buf, orig.width, orig.height)
                         val layer = BgRemoverEngine.buildCleanSubjectLayer(orig, mask)
-                        if (autoApply) {
-                            val snap = work.copy(Bitmap.Config.ARGB_8888, false)
-                            pushUndoAsync(snap)
-                            BgRemoverEngine.applySubjectCutout(work, layer)
-                        }
+                        pushUndoAsync(snap)
+                        BgRemoverEngine.applySubjectCutout(work, layer)
+                        layer.recycle()
                         withContext(Dispatchers.Main) {
-                            subjectMask = mask
-                            subjectLayer = layer
                             renderVersion++
                             isProcessing = false
+                            // Immediately unlock editing in Magic mode so user can refine freely
+                            mode = BgMode.MAGIC
+                            Toast.makeText(ctx, "AI cutout done — edit freely with Magic, Manual or Repair.", Toast.LENGTH_SHORT).show()
                         }
                     } else {
+                        snap.recycle()
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(ctx, "Could not detect subject. Try Color Tap or Erase.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, "No subject detected. Use Auto Color, Magic or Manual.", Toast.LENGTH_SHORT).show()
                             isProcessing = false
                         }
                     }
@@ -183,14 +188,48 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                 }
             }
             .addOnFailureListener {
+                snap.recycle()
                 Toast.makeText(
                     ctx,
-                    "AI model preparing — keep internet ON briefly once, then tap Re-Run AI.",
+                    "AI model preparing — keep internet ON briefly once, then tap Run AI again.",
                     Toast.LENGTH_LONG
                 ).show()
                 isProcessing = false
                 segmenter.close()
             }
+    }
+
+    fun openSmoothEdgeStep() {
+        val work = workingBitmap ?: return
+        val base = work.copy(Bitmap.Config.ARGB_8888, false).apply { setHasAlpha(true) }
+        smoothBaseSnapshot = base
+        smoothLevel = 1
+        smoothScale = 1f
+        smoothPan = Offset.Zero
+        isSmoothStep = true
+        isProcessing = true
+        processingLabel = "Smoothing edge..."
+        scope.launch(Dispatchers.Default) {
+            val preview = BgRemoverEngine.smoothEdgeNonDestructive(base, 1)
+            withContext(Dispatchers.Main) {
+                smoothPreviewBitmap = preview
+                isProcessing = false
+            }
+        }
+    }
+
+    fun selectSmoothLevel(level: Int) {
+        val base = smoothBaseSnapshot ?: return
+        smoothLevel = level
+        isProcessing = true
+        processingLabel = if (level == 0) "Original edge..." else "Smooth level $level..."
+        scope.launch(Dispatchers.Default) {
+            val preview = BgRemoverEngine.smoothEdgeNonDestructive(base, level)
+            withContext(Dispatchers.Main) {
+                smoothPreviewBitmap = preview
+                isProcessing = false
+            }
+        }
     }
 
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
@@ -203,19 +242,18 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                     val orig = BgRemoverEngine.prepareOriginal(decoded, 1600)
                     val work = BgRemoverEngine.createWorkingCopy(orig)
                     withContext(Dispatchers.Main) {
-                        subjectLayer?.recycle()
-                        subjectLayer = null
-                        subjectMask = null
                         originalBitmap = orig
                         workingBitmap = work
                         undoStack.clear()
                         redoStack.clear()
+                        isSmoothStep = false
+                        smoothBaseSnapshot = null
+                        smoothPreviewBitmap = null
                         scale = 1f
                         panOffset = Offset.Zero
-                        mode = BgMode.AI_AUTO
+                        mode = BgMode.MAGIC
                         renderVersion++
-                        // Auto-start AI cutout immediately for effortless Sharda/AKPrint UX!
-                        runAiCutout(orig, work, autoApply = true)
+                        isProcessing = false
                     }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
@@ -227,14 +265,14 @@ fun BgRemoverScreen(onBack: () -> Unit) {
         }
     }
 
-    fun saveResult() {
-        val work = workingBitmap ?: return
+    fun saveFinalResult() {
+        val bmp = smoothPreviewBitmap ?: workingBitmap ?: return
         isProcessing = true
         processingLabel = if (selectedBackdrop.androidColor == null) "Saving transparent PNG..." else "Saving HD JPG..."
         val bgCol = selectedBackdrop.androidColor
         scope.launch(Dispatchers.IO) {
             try {
-                val msg = BgRemoverEngine.saveCutoutToGallery(ctx, work, bgCol)
+                val msg = BgRemoverEngine.saveCutoutToGallery(ctx, bmp, bgCol)
                 withContext(Dispatchers.Main) {
                     isProcessing = false
                     Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
@@ -249,118 +287,162 @@ fun BgRemoverScreen(onBack: () -> Unit) {
     }
 
     val cursorOffsetPx = with(density) { cursorOffsetDp.dp.toPx() }
-    val checkerCellPx = with(density) { 14.dp.toPx() }
+    val checkerCellPx = with(density) { 12.dp.toPx() }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF071318))
+            .background(Color(0xFF0A141A))
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Top Bar
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        // ============================================================
+        // TOP BAR (Minimal & Clean — Cursor Offset Slider right on top!)
+        // ============================================================
+        if (isSmoothStep) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        onClick = { isSmoothStep = false },
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF142631),
+                        border = BorderStroke(1.dp, Color(0xFF254454))
+                    ) {
+                        Box(Modifier.padding(8.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Column {
+                        Text("Smooth Edge", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(
+                            if (smoothLevel == 0) "Level 0 • Original edge" else "Level $smoothLevel • Non-destructive",
+                            color = Color(0xFF2DD4BF),
+                            fontSize = 10.5.sp
+                        )
+                    }
+                }
+                Button(
+                    onClick = { saveFinalResult() },
+                    enabled = !isProcessing,
+                    shape = RoundedCornerShape(11.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Default.Save, null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (selectedBackdrop.androidColor == null) "Save PNG" else "Save JPG",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Surface(
                     onClick = onBack,
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF13242E),
-                    border = BorderStroke(1.dp, Color(0xFF234150))
+                    color = Color(0xFF142631),
+                    border = BorderStroke(1.dp, Color(0xFF254454))
                 ) {
                     Box(Modifier.padding(8.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                 }
-                Spacer(Modifier.width(10.dp))
-                Column {
+
+                if (workingBitmap == null) {
                     Text(
                         "Pro BG Eraser",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontSize = 16.sp,
+                        modifier = Modifier.weight(1f)
                     )
-                    if (workingBitmap != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(
-                                Icons.Default.Shield,
-                                null,
-                                tint = if (subjectLayer != null) Color(0xFF34D399) else Color(0xFFFBBF24),
-                                modifier = Modifier.size(11.dp)
+                } else {
+                    // Cursor Offset Slider directly in top bar — works across ALL edit tools!
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Slider(
+                            value = cursorOffsetDp,
+                            onValueChange = { cursorOffsetDp = it },
+                            valueRange = 0f..90f,
+                            modifier = Modifier.height(22.dp),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFF2DD4BF),
+                                activeTrackColor = Color(0xFF2DD4BF),
+                                inactiveTrackColor = Color(0xFF254454)
                             )
-                            Text(
-                                text = if (subjectLayer != null) "AI Edge Guard ON • ${String.format("%.1f", scale)}x"
-                                else "${String.format("%.1f", scale)}x Zoom",
-                                color = if (subjectLayer != null) Color(0xFF34D399) else Color(0xFFCBD5E1),
-                                fontSize = 10.sp
-                            )
+                        )
+                        Text(
+                            "Cursor Offset • ${cursorOffsetDp.roundToInt()}dp",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+
+                    // Reset
+                    Surface(
+                        onClick = {
+                            val orig = originalBitmap ?: return@Surface
+                            val cur = workingBitmap ?: return@Surface
+                            pushUndoAsync(cur.copy(Bitmap.Config.ARGB_8888, false))
+                            workingBitmap = BgRemoverEngine.createWorkingCopy(orig)
+                            scale = 1f
+                            panOffset = Offset.Zero
+                            renderVersion++
+                        },
+                        enabled = !isProcessing,
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF142631),
+                        border = BorderStroke(1.dp, Color(0xFF254454))
+                    ) {
+                        Box(Modifier.padding(8.dp)) {
+                            Icon(Icons.Default.RestartAlt, "Reset", tint = Color(0xFFFCA5A5), modifier = Modifier.size(18.dp))
                         }
                     }
-                }
-            }
-            if (workingBitmap != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TopIconBox(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = undoStack.isNotEmpty() && !isProcessing) {
-                        val cur = workingBitmap ?: return@TopIconBox
-                        val prevBytes = undoStack.removeAt(undoStack.lastIndex)
-                        val snap = cur.copy(Bitmap.Config.ARGB_8888, false)
-                        scope.launch(Dispatchers.Default) {
-                            val redoBytes = BgRemoverEngine.compressSnapshot(snap)
-                            snap.recycle()
-                            val restored = BgRemoverEngine.decodeSnapshot(prevBytes)
-                            withContext(Dispatchers.Main) {
-                                redoStack.add(redoBytes)
-                                if (restored != null) {
-                                    workingBitmap = restored
-                                    renderVersion++
-                                }
-                            }
-                        }
-                    }
-                    TopIconBox(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = redoStack.isNotEmpty() && !isProcessing) {
-                        val cur = workingBitmap ?: return@TopIconBox
-                        val nextBytes = redoStack.removeAt(redoStack.lastIndex)
-                        val snap = cur.copy(Bitmap.Config.ARGB_8888, false)
-                        scope.launch(Dispatchers.Default) {
-                            val undoBytes = BgRemoverEngine.compressSnapshot(snap)
-                            snap.recycle()
-                            val restored = BgRemoverEngine.decodeSnapshot(nextBytes)
-                            withContext(Dispatchers.Main) {
-                                undoStack.add(undoBytes)
-                                if (restored != null) {
-                                    workingBitmap = restored
-                                    renderVersion++
-                                }
-                            }
-                        }
-                    }
-                    TopIconBox(Icons.Default.RestartAlt, "Reset", tint = Color(0xFFFCA5A5), enabled = !isProcessing) {
-                        val orig = originalBitmap ?: return@TopIconBox
-                        val cur = workingBitmap ?: return@TopIconBox
-                        pushUndoAsync(cur.copy(Bitmap.Config.ARGB_8888, false))
-                        workingBitmap = BgRemoverEngine.createWorkingCopy(orig)
-                        scale = 1f
-                        panOffset = Offset.Zero
-                        renderVersion++
+
+                    // Done -> Opens Step 2 Smooth Edge (0..5)
+                    Button(
+                        onClick = { openSmoothEdgeStep() },
+                        enabled = !isProcessing,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Done", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                     }
                 }
             }
         }
 
-        // Canvas Area
+        // ============================================================
+        // FULL-HEIGHT CANVAS AREA (NO corner loupe blocking view!)
+        // ============================================================
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(16.dp))
                 .clipToBounds()
-                .background(Color(0xFF0E1D26)),
+                .background(Color(0xFF0E1B22)),
             contentAlignment = Alignment.Center
         ) {
             val work = workingBitmap
@@ -369,41 +451,146 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.padding(24.dp)
+                    modifier = Modifier.padding(28.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(82.dp)
+                            .size(84.dp)
                             .background(
                                 Brush.linearGradient(listOf(Color(0xFF0F766E), Color(0xFF06B6D4))),
                                 CircleShape
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(40.dp))
+                        Icon(Icons.Default.AutoFixHigh, null, tint = Color.White, modifier = Modifier.size(40.dp))
                     }
-                    Text("Pro BG Eraser", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Pro BG Eraser", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "Pick any portrait or product photo. Background removes automatically with hair-clean edge defringe, 3× magnifier loupe & studio backdrop colors.",
+                        "Pick any portrait or product photo. Edit freely with Auto Color, edge-smart Magic, smooth Manual, Repair, optional 1-tap AI Auto, and final Smooth Edge (0–5).",
                         color = Color(0xFF94A3B8),
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center
                     )
                     Button(
                         onClick = { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E), contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
+                        contentPadding = PaddingValues(horizontal = 26.dp, vertical = 14.dp)
                     ) {
                         Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Add Gallery", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("Add Gallery", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                 }
-            } else {
+            } else if (isSmoothStep) {
+                // Step 2: Live Non-Destructive Smooth Edge Preview (with Pinch-Zoom up to 20x!)
+                val preview = smoothPreviewBitmap ?: work
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(work, orig, subjectLayer, subjectMask, mode, brushSizePx, softnessPercent, threshold, cursorOffsetPx) {
+                        .pointerInput(preview) {
+                            var lastTapTime = 0L
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val viewW = size.width.toFloat()
+                                val viewH = size.height.toFloat()
+                                val fitScale = min(viewW / preview.width.toFloat(), viewH / preview.height.toFloat())
+                                var moved = false
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.size >= 2) {
+                                        moved = true
+                                        val zoomD = event.calculateZoom()
+                                        val panD = event.calculatePan()
+                                        val oldS = smoothScale
+                                        val newS = (smoothScale * zoomD).coerceIn(1f, 20f)
+                                        smoothScale = newS
+                                        if (newS <= 1.01f) {
+                                            smoothScale = 1f
+                                            smoothPan = Offset.Zero
+                                        } else {
+                                            val centroid = event.calculateCentroid(useCurrent = true)
+                                            val adj = (centroid - Offset(viewW / 2f, viewH / 2f) - smoothPan) * (1f - newS / oldS)
+                                            val maxX = (preview.width * fitScale * newS - viewW).coerceAtLeast(0f) * 0.5f + viewW * 0.35f
+                                            val maxY = (preview.height * fitScale * newS - viewH).coerceAtLeast(0f) * 0.5f + viewH * 0.35f
+                                            smoothPan = Offset(
+                                                (smoothPan.x + panD.x + adj.x).coerceIn(-maxX, maxX),
+                                                (smoothPan.y + panD.y + adj.y).coerceIn(-maxY, maxY)
+                                            )
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    } else if (pressed.size == 1 && smoothScale > 1.01f) {
+                                        val ch = pressed.first()
+                                        val d = ch.position - ch.previousPosition
+                                        if (d.getDistance() > 2f) {
+                                            moved = true
+                                            val maxX = (preview.width * fitScale * smoothScale - viewW).coerceAtLeast(0f) * 0.5f + viewW * 0.35f
+                                            val maxY = (preview.height * fitScale * smoothScale - viewH).coerceAtLeast(0f) * 0.5f + viewH * 0.35f
+                                            smoothPan = Offset(
+                                                (smoothPan.x + d.x).coerceIn(-maxX, maxX),
+                                                (smoothPan.y + d.y).coerceIn(-maxY, maxY)
+                                            )
+                                            ch.consume()
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+
+                                if (!moved) {
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastTapTime < 280L) {
+                                        if (smoothScale > 1.2f) {
+                                            smoothScale = 1f
+                                            smoothPan = Offset.Zero
+                                        } else {
+                                            smoothScale = 3f
+                                            smoothPan = Offset.Zero
+                                        }
+                                        lastTapTime = 0L
+                                    } else {
+                                        lastTapTime = now
+                                    }
+                                    down.consume()
+                                }
+                            }
+                        }
+                ) {
+                    drawBackdrop(selectedBackdrop.color, checkerCellPx)
+                    val fitScale = min(size.width / preview.width.toFloat(), size.height / preview.height.toFloat())
+                    val effScale = fitScale * smoothScale
+                    val drawnW = preview.width * effScale
+                    val drawnH = preview.height * effScale
+                    val left = (size.width - drawnW) / 2f + smoothPan.x
+                    val top = (size.height - drawnH) / 2f + smoothPan.y
+                    val img = (if (isComparing) orig else preview).asImageBitmap()
+                    drawImage(
+                        image = img,
+                        dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                        dstSize = IntSize(drawnW.roundToInt().coerceAtLeast(1), drawnH.roundToInt().coerceAtLeast(1)),
+                        filterQuality = FilterQuality.Low
+                    )
+                }
+
+                // Compare pill on Step 2
+                ComparePill(
+                    isComparing = isComparing,
+                    onComparingChange = { isComparing = it },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                )
+            } else {
+                // Step 1: Zero-lag Editor Canvas (1x..30x Zoom, NO AI lock, NO corner loupe!)
+                var lastZoomTapTime by remember { mutableLongStateOf(0L) }
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(
+                            work, orig, mode,
+                            manualSizePx, softBrush,
+                            magicSizePx, magicThreshold,
+                            autoThreshold, cursorOffsetPx
+                        ) {
                             awaitEachGesture {
                                 val firstDown = awaitFirstDown(requireUnconsumed = false)
                                 val viewW = size.width.toFloat()
@@ -411,44 +598,46 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                                 val fitScale = min(viewW / work.width.toFloat(), viewH / work.height.toFloat())
 
                                 fun screenToBitmap(pt: Offset): Offset {
-                                    val effScale = fitScale * scale
+                                    val effScale = (fitScale * scale).coerceAtLeast(0.05f)
                                     val left = (viewW - work.width * effScale) / 2f + panOffset.x
                                     val top = (viewH - work.height * effScale) / 2f + panOffset.y
                                     return Offset((pt.x - left) / effScale, (pt.y - top) / effScale)
                                 }
 
+                                fun clampPan(raw: Offset, s: Float): Offset {
+                                    if (s <= 1.01f) return Offset.Zero
+                                    val maxX = (work.width * fitScale * s - viewW).coerceAtLeast(0f) * 0.5f + viewW * 0.42f
+                                    val maxY = (work.height * fitScale * s - viewH).coerceAtLeast(0f) * 0.5f + viewH * 0.42f
+                                    return Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
+                                }
+
                                 val effScaleNow = (fitScale * scale).coerceAtLeast(0.05f)
-                                val bmpDiameter = (brushSizePx / effScaleNow).coerceIn(1f, 320f)
-                                val softFrac = softnessPercent / 100f
+                                val softFrac = if (softBrush) 0.22f else 0f
+                                val manualBmpDiam = (manualSizePx / effScaleNow).coerceIn(1f, 300f)
+                                val magicBmpRad = ((magicSizePx * 0.5f) / effScaleNow).coerceIn(4f, 120f)
                                 val activePaint = when (mode) {
-                                    BgMode.ERASE, BgMode.AI_BRUSH -> BgRemoverEngine.buildErasePaint(bmpDiameter, softFrac)
-                                    BgMode.RESTORE -> BgRemoverEngine.buildRepairPaint(orig, bmpDiameter, softFrac)
+                                    BgMode.MANUAL -> BgRemoverEngine.buildErasePaint(manualBmpDiam, softFrac)
+                                    BgMode.REPAIR -> BgRemoverEngine.buildRepairPaint(orig, manualBmpDiam, softFrac)
                                     else -> null
                                 }
 
-                                val path = AndroidPath()
-                                val dirty = RectF()
                                 var pendingUndo: Bitmap? = null
-                                var seedColor: Int? = null
                                 var didPinch = false
-                                var didPaint = false
+                                var didEdit = false
+                                var didMoveZoom = false
 
                                 val startTouch = firstDown.position
-                                val startTarget = Offset(startTouch.x, startTouch.y - cursorOffsetPx)
+                                val useOffset = mode != BgMode.ZOOM && mode != BgMode.AI_AUTO
+                                val startTarget = if (useOffset) Offset(startTouch.x, startTouch.y - cursorOffsetPx) else startTouch
                                 var lastBmp = screenToBitmap(startTarget)
 
-                                touchAnchor = startTouch
-                                targetRingPos = startTarget
+                                if (useOffset) {
+                                    touchAnchor = startTouch
+                                    targetRingPos = startTarget
+                                }
 
-                                if (mode == BgMode.ERASE || mode == BgMode.RESTORE || mode == BgMode.AI_BRUSH) {
+                                if (mode == BgMode.MANUAL || mode == BgMode.REPAIR || mode == BgMode.MAGIC) {
                                     pendingUndo = work.copy(Bitmap.Config.ARGB_8888, false)
-                                    path.moveTo(lastBmp.x, lastBmp.y)
-                                    if (mode == BgMode.AI_BRUSH && subjectLayer == null) {
-                                        seedColor = work.getPixel(
-                                            lastBmp.x.roundToInt().coerceIn(0, work.width - 1),
-                                            lastBmp.y.roundToInt().coerceIn(0, work.height - 1)
-                                        )
-                                    }
                                 }
 
                                 do {
@@ -461,66 +650,90 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                                         val zoomD = event.calculateZoom()
                                         val panD = event.calculatePan()
                                         val oldS = scale
-                                        val newS = (scale * zoomD).coerceIn(0.5f, 20f)
+                                        val newS = (scale * zoomD).coerceIn(1f, 30f)
                                         val centroid = event.calculateCentroid(useCurrent = true)
-                                        val maxPanX = (work.width * fitScale * newS) * 0.65f + viewW * 0.25f
-                                        val maxPanY = (work.height * fitScale * newS) * 0.65f + viewH * 0.25f
                                         scale = newS
-                                        val adj = if (oldS != newS) {
-                                            (centroid - Offset(viewW / 2f, viewH / 2f) - panOffset) * (1f - newS / oldS)
-                                        } else Offset.Zero
-                                        panOffset = Offset(
-                                            (panOffset.x + panD.x + adj.x).coerceIn(-maxPanX, maxPanX),
-                                            (panOffset.y + panD.y + adj.y).coerceIn(-maxPanY, maxPanY)
-                                        )
+                                        if (newS <= 1.01f) {
+                                            scale = 1f
+                                            panOffset = Offset.Zero
+                                        } else {
+                                            val adj = (centroid - Offset(viewW / 2f, viewH / 2f) - panOffset) * (1f - newS / oldS)
+                                            panOffset = clampPan(panOffset + panD + adj, newS)
+                                        }
                                         event.changes.forEach { it.consume() }
                                     } else if (pressed.size == 1 && !didPinch) {
                                         val ch = pressed.first()
                                         val curTouch = ch.position
-                                        val curTarget = Offset(curTouch.x, curTouch.y - cursorOffsetPx)
-                                        val curBmp = screenToBitmap(curTarget)
-                                        touchAnchor = curTouch
-                                        targetRingPos = curTarget
+                                        if (mode == BgMode.ZOOM) {
+                                            val d = curTouch - ch.previousPosition
+                                            if (d.getDistance() > 1.5f) {
+                                                didMoveZoom = true
+                                                panOffset = clampPan(panOffset + d, scale)
+                                            }
+                                            ch.consume()
+                                        } else if (useOffset) {
+                                            val curTarget = Offset(curTouch.x, curTouch.y - cursorOffsetPx)
+                                            val curBmp = screenToBitmap(curTarget)
+                                            touchAnchor = curTouch
+                                            targetRingPos = curTarget
 
-                                        if (activePaint != null) {
-                                            if (!didPaint) {
-                                                pendingUndo?.let { pushUndoAsync(it) }
-                                                pendingUndo = null
-                                                didPaint = true
+                                            val movedEnough = (curTouch - startTouch).getDistance() > 3f || didEdit
+                                            if (movedEnough) {
+                                                when (mode) {
+                                                    BgMode.MANUAL, BgMode.REPAIR -> {
+                                                        BgRemoverEngine.drawSegment(work, lastBmp.x, lastBmp.y, curBmp.x, curBmp.y, activePaint!!)
+                                                        didEdit = true
+                                                        renderVersion++
+                                                    }
+                                                    BgMode.MAGIC -> {
+                                                        if (BgRemoverEngine.magicEraseAlongLine(work, lastBmp.x, lastBmp.y, curBmp.x, curBmp.y, magicBmpRad, magicThreshold)) {
+                                                            didEdit = true
+                                                            renderVersion++
+                                                        }
+                                                    }
+                                                    else -> Unit
+                                                }
                                             }
-                                            path.quadTo(lastBmp.x, lastBmp.y, (lastBmp.x + curBmp.x) * 0.5f, (lastBmp.y + curBmp.y) * 0.5f)
-                                            path.computeBounds(dirty, true)
-                                            when {
-                                                mode == BgMode.AI_BRUSH && subjectLayer != null ->
-                                                    BgRemoverEngine.drawMagicProtectedStroke(work, path, dirty, activePaint, subjectLayer!!)
-                                                mode == BgMode.AI_BRUSH && seedColor != null ->
-                                                    BgRemoverEngine.drawColorFallbackErase(
-                                                        work, curBmp.x, curBmp.y, bmpDiameter * 0.5f,
-                                                        AndroidColor.red(seedColor), AndroidColor.green(seedColor),
-                                                        AndroidColor.blue(seedColor), threshold
-                                                    )
-                                                else -> BgRemoverEngine.drawSmoothStroke(work, path, activePaint)
-                                            }
-                                            renderVersion++
+                                            lastBmp = curBmp
+                                            ch.consume()
                                         }
-                                        lastBmp = curBmp
-                                        ch.consume()
                                     }
                                 } while (event.changes.any { it.pressed })
 
-                                pendingUndo?.recycle()
+                                // Handle single-finger tap without drag (never fires when user pinched!)
+                                if (!didPinch && !didEdit) {
+                                    when (mode) {
+                                        BgMode.MANUAL, BgMode.REPAIR -> {
+                                            BgRemoverEngine.drawSegment(work, lastBmp.x, lastBmp.y, lastBmp.x, lastBmp.y, activePaint!!)
+                                            didEdit = true
+                                            renderVersion++
+                                        }
+                                        BgMode.MAGIC -> {
+                                            if (BgRemoverEngine.magicEraseAlongLine(work, lastBmp.x, lastBmp.y, lastBmp.x, lastBmp.y, magicBmpRad, magicThreshold)) {
+                                                didEdit = true
+                                                renderVersion++
+                                            }
+                                        }
+                                        else -> Unit
+                                    }
+                                }
 
-                                if (!didPinch && mode == BgMode.COLOR_TAP) {
+                                // Commit undo snapshot only when real pixels changed
+                                if (pendingUndo != null) {
+                                    if (didEdit) pushUndoAsync(pendingUndo) else pendingUndo.recycle()
+                                }
+
+                                // Auto Color: lift finger at aimed red crosshair -> AI-free 8-way BFS flood-fill!
+                                if (!didPinch && mode == BgMode.AUTO_COLOR) {
                                     val bx = lastBmp.x.roundToInt()
                                     val by = lastBmp.y.roundToInt()
                                     if (bx in 0 until work.width && by in 0 until work.height) {
                                         isProcessing = true
-                                        processingLabel = "Removing matching color..."
-                                        val snapThr = threshold
-                                        val mSnap = subjectMask
+                                        processingLabel = "Erasing similar color..."
+                                        val thr = autoThreshold
                                         val uSnap = work.copy(Bitmap.Config.ARGB_8888, false)
                                         scope.launch(Dispatchers.Default) {
-                                            val erased = BgRemoverEngine.autoFloodFillErase(work, bx, by, snapThr, mSnap)
+                                            val erased = BgRemoverEngine.autoColorFloodFillErase(work, bx, by, thr)
                                             withContext(Dispatchers.Main) {
                                                 if (erased > 0) pushUndoAsync(uSnap) else uSnap.recycle()
                                                 renderVersion++
@@ -529,28 +742,30 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                                         }
                                     }
                                 }
+
+                                // Double-tap in Zoom mode toggles 1.0x <-> 3.0x
+                                if (mode == BgMode.ZOOM && !didPinch && !didMoveZoom) {
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastZoomTapTime < 280L) {
+                                        if (scale > 1.25f) {
+                                            scale = 1f
+                                            panOffset = Offset.Zero
+                                        } else {
+                                            scale = 3.5f
+                                            panOffset = Offset.Zero
+                                        }
+                                        lastZoomTapTime = 0L
+                                    } else {
+                                        lastZoomTapTime = now
+                                    }
+                                }
+
                                 touchAnchor = null
                                 targetRingPos = null
                             }
                         }
                 ) {
-                    // Backdrop (checkerboard or solid studio color)
-                    val bgColor = selectedBackdrop.color
-                    if (bgColor != null) {
-                        drawRect(bgColor, size = size)
-                    } else {
-                        val cols = (size.width / checkerCellPx).toInt() + 1
-                        val rows = (size.height / checkerCellPx).toInt() + 1
-                        for (r in 0 until rows) {
-                            for (c in 0 until cols) {
-                                drawRect(
-                                    color = if ((r + c) % 2 == 0) Color(0xFFE5E7EB) else Color(0xFF9CA3AF),
-                                    topLeft = Offset(c * checkerCellPx, r * checkerCellPx),
-                                    size = Size(checkerCellPx, checkerCellPx)
-                                )
-                            }
-                        }
-                    }
+                    drawBackdrop(selectedBackdrop.color, checkerCellPx)
 
                     val fitScale = min(size.width / work.width.toFloat(), size.height / work.height.toFloat())
                     val effScale = fitScale * scale
@@ -569,75 +784,91 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                         )
                     }
 
-                    // Dual-ring cursor offset + 3x circular magnifier loupe!
+                    // Clean cursor ring (NO corner magnifier loupe!)
                     val anchor = touchAnchor
                     val ring = targetRingPos
                     if (anchor != null && ring != null) {
                         if (cursorOffsetPx > 2f) {
-                            drawLine(Color(0xFFEF4444).copy(alpha = 0.85f), anchor, ring, strokeWidth = 2.5f)
-                            drawCircle(Color.White, 7f, anchor)
-                            drawCircle(Color(0xFF06B6D4), 4.5f, anchor)
+                            drawLine(
+                                color = Color(0xFFEF4444).copy(alpha = 0.72f),
+                                start = anchor,
+                                end = ring,
+                                strokeWidth = 1.6.dp.toPx()
+                            )
+                            drawCircle(Color.White, 6.5.dp.toPx(), anchor)
+                            drawCircle(Color(0xFFEF4444), 4.dp.toPx(), anchor)
                         }
-                        val visualR = if (mode == BgMode.COLOR_TAP) 18f else (brushSizePx * 0.5f).coerceAtLeast(5f)
-                        drawCircle(Color.White.copy(alpha = 0.9f), visualR + 2f, ring, style = Stroke(2.5f))
-                        drawCircle(if (mode == BgMode.RESTORE) Color(0xFF10B981) else Color(0xFFEF4444), visualR, ring, style = Stroke(3f))
 
-                        // Crisp 3x Circular Magnifier Crosshair Loupe at top-left or top-right away from finger
-                        val loupeR = 54.dp.toPx()
-                        val loupeX = if (ring.x > size.width * 0.5f) loupeR + 12.dp.toPx() else size.width - loupeR - 12.dp.toPx()
-                        val loupeY = loupeR + 12.dp.toPx()
-                        val loupeAt = Offset(loupeX, loupeY)
-                        val bx = (ring.x - left) / effScale
-                        val by = (ring.y - top) / effScale
-                        val loupeScale = effScale * 3f
-                        clipPath(Path().apply { addOval(Rect(loupeAt, loupeR)) }) {
-                            if (bgColor != null) drawRect(bgColor, size = size) else drawRect(Color(0xFFCBD5E1), size = size)
-                            withTransform({
-                                translate(loupeAt.x - bx * loupeScale, loupeAt.y - by * loupeScale)
-                                scale(loupeScale, loupeScale, Offset.Zero)
-                            }) {
-                                drawImage(activeImg, filterQuality = FilterQuality.Low)
+                        when (mode) {
+                            BgMode.MAGIC -> {
+                                val outerR = (magicSizePx * 0.5f).coerceAtLeast(10f)
+                                val innerR = (outerR * 0.34f).coerceIn(5.dp.toPx(), 16.dp.toPx())
+                                // Outer Expectant Magic radius ring
+                                drawCircle(Color.Black.copy(alpha = 0.45f), outerR + 1.5f, ring, style = Stroke(2.2.dp.toPx()))
+                                drawCircle(Color.White.copy(alpha = 0.92f), outerR, ring, style = Stroke(1.4.dp.toPx()))
+                                // Inner sample ring + center red dot
+                                drawCircle(Color.White, innerR + 1f, ring, style = Stroke(2.dp.toPx()))
+                                drawCircle(Color(0xFFEF4444), innerR, ring, style = Stroke(1.6.dp.toPx()))
+                                drawCircle(Color.White, 4.dp.toPx(), ring)
+                                drawCircle(Color(0xFFEF4444), 2.5.dp.toPx(), ring)
                             }
+                            BgMode.AUTO_COLOR -> {
+                                val cr = 22.dp.toPx()
+                                drawCircle(Color.White.copy(alpha = 0.85f), cr + 1.5f, ring, style = Stroke(2.6.dp.toPx()))
+                                drawCircle(Color(0xFFEF4444), cr, ring, style = Stroke(2.dp.toPx()))
+                                drawLine(Color(0xFFEF4444), ring - Offset(cr, 0f), ring + Offset(cr, 0f), 1.6.dp.toPx())
+                                drawLine(Color(0xFFEF4444), ring - Offset(0f, cr), ring + Offset(0f, cr), 1.6.dp.toPx())
+                                drawCircle(Color.White, 3.5.dp.toPx(), ring)
+                                drawCircle(Color(0xFFEF4444), 2.dp.toPx(), ring)
+                            }
+                            BgMode.MANUAL, BgMode.REPAIR -> {
+                                val r = (manualSizePx * 0.5f).coerceAtLeast(4f)
+                                val ringColor = if (mode == BgMode.REPAIR) Color(0xFF10B981) else Color(0xFFEF4444)
+                                drawCircle(Color.White.copy(alpha = 0.9f), r + 1.5f, ring, style = Stroke(2.dp.toPx()))
+                                drawCircle(ringColor, r, ring, style = Stroke(2.dp.toPx()))
+                            }
+                            else -> Unit
                         }
-                        drawCircle(Color.White, loupeR, loupeAt, style = Stroke(3.dp.toPx()))
-                        val cross = 12.dp.toPx()
-                        drawLine(Color(0xFFEF4444), loupeAt - Offset(cross, 0f), loupeAt + Offset(cross, 0f), 1.5.dp.toPx())
-                        drawLine(Color(0xFFEF4444), loupeAt - Offset(0f, cross), loupeAt + Offset(0f, cross), 1.5.dp.toPx())
                     }
                 }
 
-                // Floating Hold-to-Compare button
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isComparing) Color(0xFFF59E0B) else Color(0xCC0F172A),
-                    border = BorderStroke(1.dp, Color(0xFF475569)),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp)
-                        .pointerInput(Unit) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                isComparing = true
-                                do { val e = awaitPointerEvent() } while (e.changes.any { it.pressed })
-                                isComparing = false
-                            }
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                // Subtle zoom indicator top-right while zoomed
+                if (scale > 1.05f) {
+                    Surface(
+                        onClick = { scale = 1f; panOffset = Offset.Zero },
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xCC0A141A),
+                        border = BorderStroke(1.dp, Color(0xFF335566)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
                     ) {
-                        Icon(Icons.Default.Compare, null, tint = if (isComparing) Color.Black else Color.White, modifier = Modifier.size(15.dp))
-                        Text("Compare", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isComparing) Color.Black else Color.White)
+                        Text(
+                            "${String.format("%.1f", scale)}×",
+                            color = Color(0xFF2DD4BF),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
                     }
+                }
+
+                // Floating Hold-to-Compare button (only visible when not actively dragging)
+                if (touchAnchor == null) {
+                    ComparePill(
+                        isComparing = isComparing,
+                        onComparingChange = { isComparing = it },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                    )
                 }
             }
 
             if (isProcessing) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xE60B1D26),
+                    color = Color(0xE80A1921),
                     border = BorderStroke(1.dp, Color(0xFF2DD4BF))
                 ) {
                     Row(
@@ -652,163 +883,327 @@ fun BgRemoverScreen(onBack: () -> Unit) {
             }
         }
 
-        // Studio Backdrop Swatches + Tools + Save Bar
+        // ============================================================
+        // COMPACT BOTTOM CONTROLS
+        // ============================================================
         if (workingBitmap != null) {
             Surface(
-                color = Color(0xFF0E1D26),
-                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-                border = BorderStroke(1.dp, Color(0xFF1D3542))
+                color = Color(0xFF101F27),
+                border = BorderStroke(1.dp, Color(0xFF1E3745))
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    // Backdrop Swatch Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                if (isSmoothStep) {
+                    // STEP 2: Smooth Edge (0..5) + Backdrop Check
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        backdropSwatches.forEach { sw ->
-                            val selected = selectedBackdrop == sw
-                            Surface(
-                                onClick = { selectedBackdrop = sw },
-                                shape = RoundedCornerShape(9.dp),
-                                color = if (selected) Color(0xFF0F766E) else Color(0xFF172C38),
-                                border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) Color(0xFF2DD4BF) else Color(0xFF2B4A5B))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        BackdropSwatchRow(selectedBackdrop) { selectedBackdrop = it }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Text(
+                                "Smooth",
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(end = 2.dp)
+                            )
+                            (0..5).forEach { lvl ->
+                                val active = smoothLevel == lvl
+                                Surface(
+                                    onClick = { if (!isProcessing) selectSmoothLevel(lvl) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (active) Color(0xFF2DD4BF) else Color(0xFF182F3B),
+                                    border = BorderStroke(1.dp, if (active) Color(0xFF5EEAD4) else Color(0xFF2C4D5F)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .clip(CircleShape)
-                                            .background(sw.color ?: Color(0xFFCBD5E1))
-                                            .border(1.dp, Color.White, CircleShape)
-                                    )
-                                    Text(sw.label, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            "$lvl",
+                                            color = if (active) Color(0xFF042F2E) else Color.White,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 15.sp
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                } else {
+                    // STEP 1: Slim Control Row + Optional Magic Strength + 6 Mode Buttons
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AnimatedVisibility(visible = showBackdropRow) {
+                            BackdropSwatchRow(selectedBackdrop) {
+                                selectedBackdrop = it
+                                showBackdropRow = false
+                            }
+                        }
 
-                    // Contextual Mode Controls
-                    when (mode) {
-                        BgMode.AI_AUTO -> {
+                        // Compact extra slider ONLY in Magic mode (for edge-stopping strength)
+                        if (mode == BgMode.MAGIC) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Button(
-                                    onClick = {
-                                        val orig = originalBitmap ?: return@Button
-                                        val work = workingBitmap ?: return@Button
-                                        runAiCutout(orig, work, autoApply = true)
-                                    },
-                                    enabled = !isProcessing,
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E)),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                Text(
+                                    "Strength",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.width(48.dp)
+                                )
+                                Slider(
+                                    value = magicThreshold,
+                                    onValueChange = { magicThreshold = it },
+                                    valueRange = 10f..70f,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(22.dp),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color(0xFFF59E0B),
+                                        activeTrackColor = Color(0xFFF59E0B),
+                                        inactiveTrackColor = Color(0xFF254454)
+                                    )
+                                )
+                                Text(
+                                    "${magicThreshold.roundToInt()}",
+                                    color = Color(0xFFFBBF24),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.width(24.dp),
+                                    textAlign = TextAlign.End
+                                )
+                            }
+                        }
+
+                        // Main slim action bar: BgColor | Single Context Slider | Undo(n) | Redo(n)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            // BgColor toggle swatch
+                            Surface(
+                                onClick = { showBackdropRow = !showBackdropRow },
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (showBackdropRow) Color(0xFF1E3E4F) else Color(0xFF152A35),
+                                border = BorderStroke(1.dp, if (showBackdropRow) Color(0xFF2DD4BF) else Color(0xFF284656))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("Re-Run AI", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(selectedBackdrop.color ?: Color(0xFFCBD5E1))
+                                            .border(1.dp, Color.White, RoundedCornerShape(4.dp))
+                                    )
+                                    Text("BG", color = Color(0xFFCBD5E1), fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
                                 }
-                                listOf(1, 2, 3).forEach { lvl ->
-                                    Surface(
-                                        onClick = {
-                                            val work = workingBitmap ?: return@Surface
-                                            if (isProcessing) return@Surface
-                                            isProcessing = true
-                                            processingLabel = "Smoothing edges (Level $lvl)..."
-                                            val snap = work.copy(Bitmap.Config.ARGB_8888, false)
-                                            scope.launch(Dispatchers.Default) {
-                                                pushUndoAsync(snap)
-                                                BgRemoverEngine.smoothAndTrimEdges(work, lvl)
-                                                withContext(Dispatchers.Main) {
-                                                    renderVersion++
-                                                    isProcessing = false
-                                                }
+                            }
+
+                            // Contextual middle control
+                            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                when (mode) {
+                                    BgMode.AI_AUTO -> {
+                                        Button(
+                                            onClick = { runOptionalAiCutout() },
+                                            enabled = !isProcessing,
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFF0F766E),
+                                                contentColor = Color.White
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(38.dp)
+                                        ) {
+                                            Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Run 1-Tap AI Cutout", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        }
+                                    }
+                                    BgMode.AUTO_COLOR -> {
+                                        CompactToolSlider(
+                                            label = "Threshold • ${autoThreshold.roundToInt()}",
+                                            value = autoThreshold,
+                                            range = 5f..85f,
+                                            onChange = { autoThreshold = it }
+                                        )
+                                    }
+                                    BgMode.MAGIC -> {
+                                        CompactToolSlider(
+                                            label = "Magic Size • ${magicSizePx.roundToInt()}",
+                                            value = magicSizePx,
+                                            range = 20f..140f,
+                                            onChange = { magicSizePx = it }
+                                        )
+                                    }
+                                    BgMode.MANUAL, BgMode.REPAIR -> {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Box(Modifier.weight(1f)) {
+                                                CompactToolSlider(
+                                                    label = "${if (mode == BgMode.REPAIR) "Repair" else "Manual"} • ${manualSizePx.roundToInt()}",
+                                                    value = manualSizePx,
+                                                    range = 6f..120f,
+                                                    onChange = { manualSizePx = it }
+                                                )
                                             }
-                                        },
-                                        shape = RoundedCornerShape(9.dp),
-                                        color = Color(0xFF172C38),
-                                        border = BorderStroke(1.dp, Color(0xFF33596B)),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                                            Text("Smooth $lvl", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                                            Surface(
+                                                onClick = { softBrush = !softBrush },
+                                                shape = RoundedCornerShape(7.dp),
+                                                color = if (softBrush) Color(0xFF0F766E) else Color(0xFF1A313E),
+                                                border = BorderStroke(1.dp, if (softBrush) Color(0xFF2DD4BF) else Color(0xFF2B4B5C))
+                                            ) {
+                                                Text(
+                                                    if (softBrush) "Soft" else "Sharp",
+                                                    color = Color.White,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    BgMode.ZOOM -> {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                "Pinch / Drag (${String.format("%.1f", scale)}×)",
+                                                color = Color(0xFFCBD5E1),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Surface(
+                                                onClick = { scale = 1f; panOffset = Offset.Zero },
+                                                shape = RoundedCornerShape(7.dp),
+                                                color = Color(0xFF1A313E),
+                                                border = BorderStroke(1.dp, Color(0xFF2B4B5C))
+                                            ) {
+                                                Text(
+                                                    "1×",
+                                                    color = Color(0xFF2DD4BF),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Undo with count badge
+                            CountIconButton(
+                                icon = Icons.AutoMirrored.Filled.Undo,
+                                count = undoStack.size,
+                                enabled = undoStack.isNotEmpty() && !isProcessing
+                            ) {
+                                val cur = workingBitmap ?: return@CountIconButton
+                                val prevBytes = undoStack.removeAt(undoStack.lastIndex)
+                                val snap = cur.copy(Bitmap.Config.ARGB_8888, false)
+                                scope.launch(Dispatchers.Default) {
+                                    val redoBytes = BgRemoverEngine.compressSnapshot(snap)
+                                    snap.recycle()
+                                    val restored = BgRemoverEngine.decodeSnapshot(prevBytes)
+                                    withContext(Dispatchers.Main) {
+                                        redoStack.add(redoBytes)
+                                        if (restored != null) {
+                                            workingBitmap = restored
+                                            renderVersion++
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Redo with count badge
+                            CountIconButton(
+                                icon = Icons.AutoMirrored.Filled.Redo,
+                                count = redoStack.size,
+                                enabled = redoStack.isNotEmpty() && !isProcessing
+                            ) {
+                                val cur = workingBitmap ?: return@CountIconButton
+                                val nextBytes = redoStack.removeAt(redoStack.lastIndex)
+                                val snap = cur.copy(Bitmap.Config.ARGB_8888, false)
+                                scope.launch(Dispatchers.Default) {
+                                    val undoBytes = BgRemoverEngine.compressSnapshot(snap)
+                                    snap.recycle()
+                                    val restored = BgRemoverEngine.decodeSnapshot(nextBytes)
+                                    withContext(Dispatchers.Main) {
+                                        undoStack.add(undoBytes)
+                                        if (restored != null) {
+                                            workingBitmap = restored
+                                            renderVersion++
                                         }
                                     }
                                 }
                             }
                         }
-                        BgMode.COLOR_TAP -> {
-                            BgSlider("Tolerance", threshold, 5f..90f, "${threshold.toInt()}") { threshold = it }
-                            BgSlider("Offset", cursorOffsetDp, 0f..90f, "${cursorOffsetDp.toInt()}dp") { cursorOffsetDp = it }
-                        }
-                        BgMode.AI_BRUSH, BgMode.ERASE, BgMode.RESTORE -> {
-                            BgSlider("Size", brushSizePx, 1f..120f, "${brushSizePx.toInt()}px") { brushSizePx = it }
-                            BgSlider("Softness", softnessPercent, 0f..50f, "${softnessPercent.toInt()}%") { softnessPercent = it }
-                            BgSlider("Offset", cursorOffsetDp, 0f..90f, "${cursorOffsetDp.toInt()}dp") { cursorOffsetDp = it }
-                        }
-                    }
 
-                    // 5 Boxed Mode Buttons
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        BgMode.entries.forEach { m ->
-                            val selected = mode == m
-                            Surface(
-                                onClick = { mode = m },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (selected) Color(0xFF0F766E) else Color(0xFF152935),
-                                border = BorderStroke(1.dp, if (selected) Color(0xFF2DD4BF) else Color(0xFF274454)),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 7.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                        // Compact 6-Tab Mode Bar (AI Auto | Auto Color | Magic | Manual | Repair | Zoom)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            BgMode.entries.forEach { m ->
+                                val selected = mode == m
+                                Surface(
+                                    onClick = { mode = m },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) Color(0xFF0F766E) else Color(0xFF152A35),
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) Color(0xFF2DD4BF) else Color(0xFF233F4F)
+                                    ),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(m.icon, null, tint = if (selected) Color(0xFFFBBF24) else Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(m.label, fontSize = 9.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = Color.White, maxLines = 1)
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 7.dp, horizontal = 2.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Icon(
+                                            m.icon,
+                                            contentDescription = m.label,
+                                            tint = if (selected) Color(0xFFFEF08A) else Color(0xFFCBD5E1),
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                        Text(
+                                            m.label,
+                                            fontSize = 8.5.sp,
+                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                            color = if (selected) Color.White else Color(0xFF94A3B8),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Clip
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    }
-
-                    // Bottom Action Bar
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.2.dp, Color(0xFF2DD4BF)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Add Gallery", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        }
-                        Button(
-                            onClick = { saveResult() },
-                            enabled = !isProcessing,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
-                            modifier = Modifier.weight(1.25f)
-                        ) {
-                            Icon(Icons.Default.Download, null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = if (selectedBackdrop.androidColor == null) "Save PNG" else "Save JPG",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
                         }
                     }
                 }
@@ -817,52 +1212,164 @@ fun BgRemoverScreen(onBack: () -> Unit) {
     }
 }
 
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBackdrop(
+    solidColor: Color?,
+    checkerCellPx: Float
+) {
+    if (solidColor != null) {
+        drawRect(solidColor, size = size)
+    } else {
+        val cols = (size.width / checkerCellPx).toInt() + 1
+        val rows = (size.height / checkerCellPx).toInt() + 1
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                drawRect(
+                    color = if ((r + c) % 2 == 0) Color(0xFFE5E7EB) else Color(0xFF9CA3AF),
+                    topLeft = Offset(c * checkerCellPx, r * checkerCellPx),
+                    size = Size(checkerCellPx, checkerCellPx)
+                )
+            }
+        }
+    }
+}
+
 @Composable
-private fun TopIconBox(
-    icon: ImageVector,
+private fun BackdropSwatchRow(
+    selectedBackdrop: BackdropSwatch,
+    onSelect: (BackdropSwatch) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        backdropSwatches.forEach { sw ->
+            val selected = selectedBackdrop == sw
+            Surface(
+                onClick = { onSelect(sw) },
+                shape = RoundedCornerShape(8.dp),
+                color = if (selected) Color(0xFF0F766E) else Color(0xFF172C38),
+                border = BorderStroke(
+                    if (selected) 1.5.dp else 1.dp,
+                    if (selected) Color(0xFF2DD4BF) else Color(0xFF2B4A5B)
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(13.dp)
+                            .clip(CircleShape)
+                            .background(sw.color ?: Color(0xFFCBD5E1))
+                            .border(1.dp, Color.White, CircleShape)
+                    )
+                    Text(sw.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactToolSlider(
     label: String,
-    tint: Color = Color.White,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = range,
+            modifier = Modifier.height(22.dp),
+            colors = SliderDefaults.colors(
+                thumbColor = Color(0xFF2DD4BF),
+                activeTrackColor = Color(0xFF2DD4BF),
+                inactiveTrackColor = Color(0xFF254454)
+            )
+        )
+        Text(label, color = Color(0xFFCBD5E1), fontSize = 9.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+@Composable
+private fun CountIconButton(
+    icon: ImageVector,
+    count: Int,
     enabled: Boolean,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(10.dp),
-        color = Color(0xFF13242E),
-        border = BorderStroke(1.dp, if (enabled) Color(0xFF2C4B5C) else Color(0xFF1B303B))
+        shape = RoundedCornerShape(9.dp),
+        color = if (enabled) Color(0xFF152A35) else Color(0xFF0E1D25),
+        border = BorderStroke(1.dp, if (enabled) Color(0xFF284656) else Color(0xFF192D38))
     ) {
-        Box(Modifier.padding(7.dp)) {
-            Icon(icon, contentDescription = label, tint = if (enabled) tint else Color(0xFF475569), modifier = Modifier.size(18.dp))
+        Column(
+            modifier = Modifier
+                .width(36.dp)
+                .padding(vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (enabled) Color.White else Color(0xFF475569),
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                if (count > 0) "$count" else "0",
+                color = if (enabled) Color(0xFF2DD4BF) else Color(0xFF475569),
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
 
 @Composable
-private fun BgSlider(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    valueLabel: String,
-    onValueChange: (Float) -> Unit
+private fun ComparePill(
+    isComparing: Boolean,
+    onComparingChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (isComparing) Color(0xFFF59E0B) else Color(0xCC0A141A),
+        border = BorderStroke(1.dp, Color(0xFF475569)),
+        modifier = modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                onComparingChange(true)
+                do { val e = awaitPointerEvent() } while (e.changes.any { it.pressed })
+                onComparingChange(false)
+            }
+        }
     ) {
-        Text(label, color = Color(0xFFCBD5E1), fontSize = 11.sp, modifier = Modifier.width(58.dp), maxLines = 1)
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range,
-            modifier = Modifier.weight(1f).height(26.dp),
-            colors = SliderDefaults.colors(
-                thumbColor = Color(0xFF2DD4BF),
-                activeTrackColor = Color(0xFF0F766E),
-                inactiveTrackColor = Color(0xFF1E3A47)
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                Icons.Default.Compare,
+                null,
+                tint = if (isComparing) Color.Black else Color.White,
+                modifier = Modifier.size(14.dp)
             )
-        )
-        Text(valueLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(40.dp), maxLines = 1)
+            Text(
+                "Compare",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (isComparing) Color.Black else Color.White
+            )
+        }
     }
 }

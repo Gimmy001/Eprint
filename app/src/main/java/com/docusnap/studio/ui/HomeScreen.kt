@@ -283,17 +283,19 @@ private fun ToolCardRow(
                         ) {
                             Icon(tool.icon, contentDescription = tool.title, tint = Color.White, modifier = Modifier.size(21.dp))
                         }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (tool.isLive) Color(0xFF10B981) else Color(0xFF64748B).copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = if (tool.isLive) "LIVE" else "Soon",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (tool.isLive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
+                        if (!tool.isLive) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xFF64748B).copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "Soon",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(10.dp))
