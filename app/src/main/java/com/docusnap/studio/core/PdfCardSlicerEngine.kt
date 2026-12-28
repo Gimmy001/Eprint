@@ -35,8 +35,8 @@ enum class SlicerCardType(
         description = "Auto-snap bottom Front & Back cards from UIDAI e-Aadhaar PDF (unlocks password too).",
         passwordHint = "First 4 letters of Name (CAPS) + Birth Year (e.g. ANIL1995)",
         defaultPageIndex = 0,
-        frontRegion = floatArrayOf(0.035f, 0.700f, 0.498f, 0.975f),
-        backRegion = floatArrayOf(0.502f, 0.700f, 0.965f, 0.975f)
+        frontRegion = floatArrayOf(0.03f, 0.715f, 0.50f, 0.960f),
+        backRegion = floatArrayOf(0.50f, 0.715f, 0.97f, 0.960f)
     ),
     PAN(
         id = "epan_slicer",
@@ -45,8 +45,8 @@ enum class SlicerCardType(
         description = "Auto-snap cut-out Front & Back PAN cards from NSDL / UTIITSL e-PAN PDF.",
         passwordHint = "Date of Birth in DDMMYYYY format (e.g. 15081995)",
         defaultPageIndex = 0,
-        frontRegion = floatArrayOf(0.055f, 0.690f, 0.496f, 0.965f),
-        backRegion = floatArrayOf(0.504f, 0.690f, 0.945f, 0.965f)
+        frontRegion = floatArrayOf(0.04f, 0.745f, 0.50f, 0.960f),
+        backRegion = floatArrayOf(0.50f, 0.745f, 0.96f, 0.960f)
     ),
     VOTER(
         id = "evoter_slicer",
@@ -55,8 +55,8 @@ enum class SlicerCardType(
         description = "Auto-snap upper Front & Back EPIC cards from e-Voter PDF with crisp corners.",
         passwordHint = "Enter PDF password if this file is locked",
         defaultPageIndex = 0,
-        frontRegion = floatArrayOf(0.035f, 0.055f, 0.495f, 0.390f),
-        backRegion = floatArrayOf(0.505f, 0.055f, 0.965f, 0.390f)
+        frontRegion = floatArrayOf(0.03f, 0.085f, 0.50f, 0.345f),
+        backRegion = floatArrayOf(0.50f, 0.085f, 0.97f, 0.345f)
     )
 }
 
@@ -173,112 +173,214 @@ object PdfCardSlicerEngine {
     }
 
     /**
-     * Smart non-white contour auto-snap inside expected card regions for e-Aadhaar, e-PAN & e-Voter.
-     * Detects printed card borders/headers/QR blocks instead of blind static boxes.
+     * 2-stage smart auto-detector for e-Aadhaar, e-PAN & e-Voter A4 PDFs:
+     * 1) Finds the true solid card-pair vertical band [bandTop, bandBottom], ignoring thin header/instruction text lines.
+     * 2) Splits Front & Back along the center vertical cut-gap and snaps tightly to each card's real printed edges.
      */
     fun detectCardQuads(pageBmp: Bitmap, type: SlicerCardType): Pair<List<Offset>, List<Offset>> {
-        val front = snapRegionToCard(pageBmp, type.frontRegion, type)
-        val back = snapRegionToCard(pageBmp, type.backRegion, type)
-        return front to back
-    }
-
-    private fun snapRegionToCard(pageBmp: Bitmap, reg: FloatArray, type: SlicerCardType): List<Offset> {
         val w = pageBmp.width
         val h = pageBmp.height
-        val rx0 = (reg[0] * w).roundToInt().coerceIn(0, w - 1)
-        val ry0 = (reg[1] * h).roundToInt().coerceIn(0, h - 1)
-        val rx1 = (reg[2] * w).roundToInt().coerceIn(rx0 + 10, w - 1)
-        val ry1 = (reg[3] * h).roundToInt().coerceIn(ry0 + 10, h - 1)
+        val cardAspect = 85.6f / 54.0f
+
+        val rx0 = (min(type.frontRegion[0], type.backRegion[0]) * w).roundToInt().coerceIn(0, w - 1)
+        val rx1 = (max(type.frontRegion[2], type.backRegion[2]) * w).roundToInt().coerceIn(rx0 + 40, w - 1)
+        val ry0 = (min(type.frontRegion[1], type.backRegion[1]) * h).roundToInt().coerceIn(0, h - 1)
+        val ry1 = (max(type.frontRegion[3], type.backRegion[3]) * h).roundToInt().coerceIn(ry0 + 40, h - 1)
 
         val rw = rx1 - rx0 + 1
         val rh = ry1 - ry0 + 1
-        val rowCount = IntArray(rh)
-        val colCount = IntArray(rw)
         val pixels = IntArray(rw * rh)
         pageBmp.getPixels(pixels, 0, rw, rx0, ry0, rw, rh)
 
-        val step = 2
-        for (ly in 0 until rh step step) {
+        val stepX = 3
+        val stepY = 2
+        val rowFill = FloatArray(rh)
+        val rowDark = FloatArray(rh)
+
+        // Compute per-row fill density (tinted card bg/photo/QR) & dark ink (borders/text)
+        for (ly in 0 until rh step stepY) {
             val rowOff = ly * rw
-            for (lx in 0 until rw step step) {
+            var fillHits = 0
+            var darkHits = 0
+            var samples = 0
+            var lx = 0
+            while (lx < rw) {
                 val px = pixels[rowOff + lx]
                 val r = Color.red(px)
                 val g = Color.green(px)
                 val b = Color.blue(px)
-                // Any non-pure-white printed ink, dashed border, photo, saffron/green band or blue tint
-                if (r < 242 || g < 242 || b < 242) {
-                    rowCount[ly]++
-                    colCount[lx]++
+                val lum = (r + g + b) / 3
+                val chroma = max(r, max(g, b)) - min(r, min(g, b))
+                if (lum < 244 || chroma > 8) fillHits++
+                if (lum < 180) darkHits++
+                samples++
+                lx += stepX
+            }
+            val den = if (samples > 0) fillHits.toFloat() / samples else 0f
+            val dk = if (samples > 0) darkHits.toFloat() / samples else 0f
+            rowFill[ly] = den
+            if (ly + 1 < rh) rowFill[ly + 1] = den
+            rowDark[ly] = dk
+            if (ly + 1 < rh) rowDark[ly + 1] = dk
+        }
+
+        // For PAN & VOTER, cards have strong tinted fill separated by clear white gaps.
+        // For AADHAAR, cards have solid bottom band + clear vertical side borders + dashed cut gap above.
+        val isTintedCard = type == SlicerCardType.PAN || type == SlicerCardType.VOTER
+        val activeThreshold = if (isTintedCard) 0.28f else 0.14f
+
+        // Collect contiguous active vertical segments separated by white gaps >= 4px
+        val segments = mutableListOf<Pair<Int, Int>>()
+        var segStart = -1
+        var gapRun = 0
+        val minGap = max(4, (h * 0.0045f).roundToInt())
+        val minSegH = max(24, (h * 0.09f).roundToInt())
+
+        for (ly in 0 until rh) {
+            val isActive = if (isTintedCard) rowFill[ly] >= activeThreshold else (rowFill[ly] >= activeThreshold || rowDark[ly] >= 0.08f)
+            if (isActive) {
+                if (segStart == -1) segStart = ly
+                gapRun = 0
+            } else if (segStart != -1) {
+                gapRun++
+                if (gapRun >= minGap) {
+                    val segEnd = ly - gapRun
+                    if (segEnd - segStart >= minSegH) {
+                        segments.add(segStart to segEnd)
+                    }
+                    segStart = -1
+                    gapRun = 0
                 }
             }
         }
+        if (segStart != -1 && (rh - 1) - segStart >= minSegH) {
+            segments.add(segStart to (rh - 1))
+        }
 
-        val minRowHits = max(3, (rw / step) / 60)
-        val minColHits = max(3, (rh / step) / 60)
+        // Pick the best segment matching a real CR-80 card pair height & high fill density
+        val idealPairH = (rw * 0.44f) / cardAspect
+        var bestBand: Pair<Int, Int>? = null
+        var bestScore = -1f
 
-        var top = -1; var bottom = -1; var left = -1; var right = -1
-        for (ly in 0 until rh step step) {
-            if (rowCount[ly] >= minRowHits) {
-                if (top == -1) top = ly
-                bottom = ly
+        for ((s0, s1) in segments) {
+            val sh = (s1 - s0 + 1).toFloat()
+            var fillSum = 0f
+            for (ly in s0..s1) fillSum += rowFill[ly]
+            val avgFill = fillSum / sh
+            val hRatio = sh / idealPairH.coerceAtLeast(1f)
+            val heightScore = when {
+                hRatio in 0.72f..1.25f -> 1.0f
+                hRatio in 0.55f..1.45f -> 0.65f
+                else -> 0.25f
+            }
+            val score = avgFill * 2.2f + heightScore
+            if (score > bestScore) {
+                bestScore = score
+                bestBand = s0 to s1
             }
         }
-        for (lx in 0 until rw step step) {
-            if (colCount[lx] >= minColHits) {
-                if (left == -1) left = lx
-                right = lx
+
+        // If Aadhaar's thin scissor line bridged text & card, locate the sharp solid card top/bottom inside the band
+        var bandTop: Int
+        var bandBottom: Int
+        if (bestBand != null) {
+            bandTop = bestBand.first
+            bandBottom = bestBand.second
+            val bH = bandBottom - bandTop + 1
+            if (bH > idealPairH * 1.18f) {
+                // Trim weak instruction-text overhang from the top by sliding an ideal-height window
+                val winH = idealPairH.roundToInt().coerceIn(minSegH, bH)
+                var bestWinTop = bandTop
+                var bestWinFill = -1f
+                var curTop = bandTop
+                while (curTop + winH <= bandBottom + 1) {
+                    var sum = 0f
+                    for (ly in curTop until (curTop + winH)) {
+                        sum += rowFill[ly] * 2f + rowDark[ly]
+                    }
+                    if (sum > bestWinFill) {
+                        bestWinFill = sum
+                        bestWinTop = curTop
+                    }
+                    curTop += 3
+                }
+                bandTop = bestWinTop
+                bandBottom = (bestWinTop + winH - 1).coerceAtMost(rh - 1)
             }
-        }
-
-        // Fallback gracefully to clean CR-80 proportioned region if image is blank/very faint
-        val cardAspect = 85.6f / 54.0f
-        if (left == -1 || right - left < rw * 0.45f || bottom - top < rh * 0.35f) {
-            val boxW = rw * 0.90f
-            val boxH = (boxW / cardAspect).coerceAtMost(rh * 0.90f)
-            val adjW = boxH * cardAspect
-            val cx = (rx0 + rx1) * 0.5f
-            val cy = (ry0 + ry1) * 0.5f
-            return listOf(
-                Offset(cx - adjW * 0.5f, cy - boxH * 0.5f),
-                Offset(cx + adjW * 0.5f, cy - boxH * 0.5f),
-                Offset(cx + adjW * 0.5f, cy + boxH * 0.5f),
-                Offset(cx - adjW * 0.5f, cy + boxH * 0.5f)
-            )
-        }
-
-        // Tiny clean outer margin so rounded/C-corners and outer hairline borders stay intact
-        val padX = when (type) {
-            SlicerCardType.VOTER -> rw * 0.012f
-            else -> rw * 0.010f
-        }
-        val padY = rh * 0.014f
-
-        val l = (rx0 + left - padX).coerceIn(0f, (w - 1).toFloat())
-        val t = (ry0 + top - padY).coerceIn(0f, (h - 1).toFloat())
-        val r = (rx0 + right + padX).coerceIn(l + 20f, (w - 1).toFloat())
-        val b = (ry0 + bottom + padY).coerceIn(t + 20f, (h - 1).toFloat())
-
-        // Enforce gentle CR-80 card height if detected ink stops just above the bottom white padding
-        val detW = r - l
-        val detH = b - t
-        val idealH = detW / cardAspect
-        val finalT: Float
-        val finalB: Float
-        if (detH < idealH * 0.88f && idealH <= rh * 1.06f) {
-            val expand = (idealH - detH) * 0.5f
-            finalT = (t - expand).coerceIn(0f, (h - 1).toFloat())
-            finalB = (b + expand).coerceIn(finalT + 20f, (h - 1).toFloat())
         } else {
-            finalT = t
-            finalB = b
+            // Clean fallback to known official A4 template coordinates per card type
+            val (ft, fb) = when (type) {
+                SlicerCardType.AADHAAR -> 0.728f to 0.946f
+                SlicerCardType.PAN -> 0.770f to 0.950f
+                SlicerCardType.VOTER -> 0.118f to 0.298f
+            }
+            bandTop = ((ft * h).roundToInt() - ry0).coerceIn(0, rh - 10)
+            bandBottom = ((fb * h).roundToInt() - ry0).coerceIn(bandTop + 10, rh - 1)
         }
 
-        return listOf(
-            Offset(l, finalT),
-            Offset(r, finalT),
-            Offset(r, finalB),
-            Offset(l, finalB)
-        )
+        // Strictly inside [bandTop, bandBottom], find center white cut-gap near x = 50%
+        val midSearchL = (rw * 0.44f).roundToInt().coerceIn(0, rw - 1)
+        val midSearchR = (rw * 0.56f).roundToInt().coerceIn(midSearchL + 1, rw - 1)
+        var centerSplit = rw / 2
+        var lowestMidFill = Float.MAX_VALUE
+        for (lx in midSearchL..midSearchR step 2) {
+            var hits = 0
+            var samples = 0
+            var ly = bandTop
+            while (ly <= bandBottom) {
+                val px = pixels[ly * rw + lx]
+                val lum = (Color.red(px) + Color.green(px) + Color.blue(px)) / 3
+                if (lum < 238) hits++
+                samples++
+                ly += 3
+            }
+            val ratio = if (samples > 0) hits.toFloat() / samples else 1f
+            if (ratio < lowestMidFill) {
+                lowestMidFill = ratio
+                centerSplit = lx
+            }
+        }
+
+        fun refineHorizontalBounds(xStart: Int, xEnd: Int): Pair<Float, Float> {
+            val subW = (xEnd - xStart).coerceAtLeast(1)
+            val bH = (bandBottom - bandTop + 1).coerceAtLeast(1)
+            val minColHits = max(4, (bH / 3) / 14)
+            var left = -1
+            var right = -1
+            for (lx in xStart until xEnd step 2) {
+                var hits = 0
+                var ly = bandTop
+                while (ly <= bandBottom) {
+                    val px = pixels[ly * rw + lx]
+                    val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
+                    val lum = (r + g + b) / 3
+                    val chroma = max(r, max(g, b)) - min(r, min(g, b))
+                    if (lum < 242 || chroma > 8) hits++
+                    ly += 3
+                }
+                if (hits >= minColHits) {
+                    if (left == -1) left = lx
+                    right = lx
+                }
+            }
+            if (left == -1 || right - left < subW * 0.55f) {
+                val inset = subW * 0.04f
+                return (rx0 + xStart + inset) to (rx0 + xEnd - inset)
+            }
+            val padX = subW * 0.008f
+            return (rx0 + left - padX).coerceAtLeast(0f) to (rx0 + right + padX).coerceAtMost((w - 1).toFloat())
+        }
+
+        val (fL, fR) = refineHorizontalBounds(0, (centerSplit - 2).coerceAtLeast(10))
+        val (bL, bR) = refineHorizontalBounds((centerSplit + 2).coerceAtMost(rw - 10), rw)
+
+        val padY = (bandBottom - bandTop) * 0.015f
+        val yT = (ry0 + bandTop - padY).coerceIn(0f, (h - 1).toFloat())
+        val yB = (ry0 + bandBottom + padY).coerceIn(yT + 20f, (h - 1).toFloat())
+
+        val frontQuad = listOf(Offset(fL, yT), Offset(fR, yT), Offset(fR, yB), Offset(fL, yB))
+        val backQuad = listOf(Offset(bL, yT), Offset(bR, yT), Offset(bR, yB), Offset(bL, yB))
+        return frontQuad to backQuad
     }
 
     /** Ensure cropped card bitmap is sharp at the requested DPI (up to safe card ceiling). */

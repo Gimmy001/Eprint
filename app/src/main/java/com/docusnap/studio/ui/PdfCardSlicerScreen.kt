@@ -13,7 +13,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,7 +72,33 @@ fun PdfCardSlicerScreen(
 
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
+    var lastViewW by remember { mutableFloatStateOf(0f) }
+    var lastViewH by remember { mutableFloatStateOf(0f) }
     var selectedDpi by remember { mutableIntStateOf(300) }
+
+    fun zoomTowardActiveCard(targetZoom: Float) {
+        val bmp = pageBmp ?: return
+        val newZ = targetZoom.coerceIn(1f, 8f)
+        if (newZ <= 1.01f) {
+            zoom = 1f
+            pan = Offset.Zero
+            return
+        }
+        val activeList = if (activeSide == 0) frontCorners else backCorners
+        if (activeList.size == 4 && lastViewW > 0f && lastViewH > 0f) {
+            val cx = activeList.map { it.x }.average().toFloat()
+            val cy = activeList.map { it.y }.average().toFloat()
+            val newS = minOf(lastViewW / bmp.width, lastViewH / bmp.height) * 0.94f * newZ
+            val newPan = Offset(
+                (bmp.width * 0.5f - cx) * newS,
+                (bmp.height * 0.5f - cy) * newS
+            )
+            zoom = newZ
+            pan = newPan
+        } else {
+            zoom = newZ
+        }
+    }
 
     var isBusy by remember { mutableStateOf(false) }
     var busyLabel by remember { mutableStateOf("") }
@@ -329,7 +357,7 @@ fun PdfCardSlicerScreen(
                     contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
                     modifier = Modifier.height(36.dp)
                 ) {
-                    Text("Print", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("Done", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     Spacer(Modifier.width(3.dp))
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, null, modifier = Modifier.size(15.dp))
                 }
@@ -413,25 +441,26 @@ fun PdfCardSlicerScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
-                        .pointerInput(bmp, activeSide, zoom) {
+                        .pointerInput(bmp) {
                             awaitEachGesture {
-                                val down = awaitFirstDown()
-                                val (s, o) = transform(size.width.toFloat(), size.height.toFloat())
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val vw = size.width.toFloat()
+                                val vh = size.height.toFloat()
+                                val (s0, o0) = transform(vw, vh)
                                 val activeList = if (activeSide == 0) frontCorners else backCorners
                                 val otherList = if (activeSide == 0) backCorners else frontCorners
 
                                 if (activeList.size == 4) {
-                                    val nearIdx = (0..3).minBy { (o + activeList[it] * s - down.position).getDistance() }
-                                    val nearDist = (o + activeList[nearIdx] * s - down.position).getDistance()
+                                    val nearIdx = (0..3).minBy { (o0 + activeList[it] * s0 - down.position).getDistance() }
+                                    val nearDist = (o0 + activeList[nearIdx] * s0 - down.position).getDistance()
                                     if (nearDist < 38.dp.toPx()) {
                                         activeCorner = nearIdx
                                     } else {
-                                        // Allow quick tap switching to the other card's corner too!
                                         val otherNear = if (otherList.size == 4) {
-                                            (0..3).minBy { (o + otherList[it] * s - down.position).getDistance() }
+                                            (0..3).minBy { (o0 + otherList[it] * s0 - down.position).getDistance() }
                                         } else -1
                                         val otherDist = if (otherNear >= 0) {
-                                            (o + otherList[otherNear] * s - down.position).getDistance()
+                                            (o0 + otherList[otherNear] * s0 - down.position).getDistance()
                                         } else Float.MAX_VALUE
                                         if (otherNear >= 0 && otherDist < 30.dp.toPx()) {
                                             activeSide = if (activeSide == 0) 1 else 0
@@ -442,28 +471,64 @@ fun PdfCardSlicerScreen(
                                     }
                                 }
 
-                                drag(down.id) { ch ->
-                                    val d = ch.positionChange()
-                                    ch.consume()
-                                    val cIdx = activeCorner
-                                    if (cIdx < 0) {
-                                        pan += d
-                                    } else {
-                                        val curList = if (activeSide == 0) frontCorners else backCorners
-                                        val updated = curList.toMutableList().also {
-                                            val np = it[cIdx] + d / s
-                                            it[cIdx] = Offset(
-                                                np.x.coerceIn(0f, bmp.width.toFloat()),
-                                                np.y.coerceIn(0f, bmp.height.toFloat())
+                                var didPinch = false
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.size >= 2) {
+                                        didPinch = true
+                                        activeCorner = -1
+                                        val z = event.calculateZoom()
+                                        val p = event.calculatePan()
+                                        val oldZ = zoom
+                                        val newZ = (zoom * z).coerceIn(1f, 8f)
+                                        val cent = event.calculateCentroid(useCurrent = true)
+                                        val adj = (cent - Offset(vw / 2f, vh / 2f) - pan) * (1f - newZ / oldZ)
+                                        zoom = newZ
+                                        if (newZ <= 1.01f) {
+                                            zoom = 1f
+                                            pan = Offset.Zero
+                                        } else {
+                                            val maxX = (bmp.width * minOf(vw / bmp.width, vh / bmp.height) * 0.94f * newZ) * 0.65f + vw * 0.35f
+                                            val maxY = (bmp.height * minOf(vw / bmp.width, vh / bmp.height) * 0.94f * newZ) * 0.65f + vh * 0.35f
+                                            pan = Offset(
+                                                (pan.x + p.x + adj.x).coerceIn(-maxX, maxX),
+                                                (pan.y + p.y + adj.y).coerceIn(-maxY, maxY)
                                             )
                                         }
-                                        if (activeSide == 0) frontCorners = updated else backCorners = updated
+                                        event.changes.forEach { it.consume() }
+                                    } else if (pressed.size == 1 && !didPinch) {
+                                        val ch = pressed.first()
+                                        val d = ch.position - ch.previousPosition
+                                        val (s, _) = transform(vw, vh)
+                                        val cIdx = activeCorner
+                                        if (cIdx < 0) {
+                                            val maxX = (bmp.width * s) * 0.65f + vw * 0.35f
+                                            val maxY = (bmp.height * s) * 0.65f + vh * 0.35f
+                                            pan = Offset(
+                                                (pan.x + d.x).coerceIn(-maxX, maxX),
+                                                (pan.y + d.y).coerceIn(-maxY, maxY)
+                                            )
+                                        } else {
+                                            val curList = if (activeSide == 0) frontCorners else backCorners
+                                            val updated = curList.toMutableList().also {
+                                                val np = it[cIdx] + d / s
+                                                it[cIdx] = Offset(
+                                                    np.x.coerceIn(0f, bmp.width.toFloat()),
+                                                    np.y.coerceIn(0f, bmp.height.toFloat())
+                                                )
+                                            }
+                                            if (activeSide == 0) frontCorners = updated else backCorners = updated
+                                        }
+                                        ch.consume()
                                     }
-                                }
+                                } while (event.changes.any { it.pressed })
                                 activeCorner = -1
                             }
                         }
                 ) {
+                    lastViewW = size.width
+                    lastViewH = size.height
                     val (s, o) = transform(size.width, size.height)
                     withTransform({ translate(o.x, o.y); scale(s, s, Offset.Zero) }) {
                         drawImage(image, filterQuality = FilterQuality.Low)
@@ -581,13 +646,14 @@ fun PdfCardSlicerScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Zoom Out / Reset / In
+                        // Zoom Out / Reset / In (centers right on the active Front/Back card!)
                         SmallSlicerBtn(Icons.Default.ZoomOut, null) {
-                            zoom = (zoom / 1.3f).coerceAtLeast(1f)
-                            if (zoom == 1f) pan = Offset.Zero
+                            zoomTowardActiveCard(zoom / 1.35f)
                         }
                         SmallSlicerBtn(null, "${(zoom * 100).toInt()}%") { zoom = 1f; pan = Offset.Zero }
-                        SmallSlicerBtn(Icons.Default.ZoomIn, null) { zoom = (zoom * 1.3f).coerceAtMost(6f) }
+                        SmallSlicerBtn(Icons.Default.ZoomIn, null) {
+                            zoomTowardActiveCard(zoom * 1.35f)
+                        }
 
                         Spacer(Modifier.weight(1f))
 

@@ -6,7 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -93,7 +93,31 @@ fun StudioScreen(
         Column(Modifier.padding(pad).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0B2222)).clipToBounds()) {
                 Canvas(Modifier.fillMaxSize().pointerInput(move) {
-                    if (move) detectDragGestures { change, d -> change.consume(); pan += d }
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        val vw = size.width.toFloat()
+                        val vh = size.height.toFloat()
+                        do {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.size >= 2) {
+                                val z = event.calculateZoom()
+                                val p = event.calculatePan()
+                                val oldZ = zoom
+                                val newZ = (zoom * z).coerceIn(0.6f, 6f)
+                                val cent = event.calculateCentroid(useCurrent = true)
+                                val adj = (cent - Offset(vw / 2f, vh / 2f) - pan) * (1f - newZ / oldZ)
+                                zoom = newZ
+                                pan = if (newZ <= 1.01f && z < 1f) Offset.Zero else pan + p + adj
+                                event.changes.forEach { it.consume() }
+                            } else if (pressed.size == 1 && (move || zoom > 1.02f)) {
+                                val ch = pressed.first()
+                                val d = ch.position - ch.previousPosition
+                                pan += d
+                                ch.consume()
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
                 }) {
                     val step = 24.dp.toPx()
                     var x = 0f
