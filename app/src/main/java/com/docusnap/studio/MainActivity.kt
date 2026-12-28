@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.docusnap.studio.core.loadBitmap
 import com.docusnap.studio.scan.rememberScanner
+import com.docusnap.studio.ui.BgRemoverScreen
 import com.docusnap.studio.ui.CropScreen
 import com.docusnap.studio.ui.HomeScreen
 import com.docusnap.studio.ui.StudioScreen
