@@ -141,7 +141,7 @@ fun PdfCardSlicerScreen(
         busyLabel = if (password.isNullOrEmpty()) "Opening PDF..." else "Unlocking PDF..."
         scope.launch(Dispatchers.IO) {
             try {
-                val res = PdfCardSlicerEngine.openAndRenderPage(ctx, file, targetPage, password, 2800)
+                val res = PdfCardSlicerEngine.openAndRenderPage(ctx, file, targetPage, password, 3508)
                 withContext(Dispatchers.Main) {
                     applyLoadedPage(res)
                     showPasswordDialog = false
@@ -176,7 +176,7 @@ fun PdfCardSlicerScreen(
         busyLabel = "Loading page ${newIdx + 1}..."
         scope.launch(Dispatchers.IO) {
             try {
-                val res = PdfCardSlicerEngine.renderUnlockedPage(f, newIdx, 2800)
+                val res = PdfCardSlicerEngine.renderUnlockedPage(f, newIdx, 3508)
                 withContext(Dispatchers.Main) {
                     applyLoadedPage(res)
                     isBusy = false
@@ -190,6 +190,15 @@ fun PdfCardSlicerScreen(
         }
     }
 
+    fun isAxisAlignedRect(c: List<Offset>): Boolean {
+        if (c.size != 4) return false
+        val tol = 5f
+        return kotlin.math.abs(c[0].y - c[1].y) <= tol &&
+            kotlin.math.abs(c[3].y - c[2].y) <= tol &&
+            kotlin.math.abs(c[0].x - c[3].x) <= tol &&
+            kotlin.math.abs(c[1].x - c[2].x) <= tol
+    }
+
     fun sliceToPrintSheet() {
         val bmp = pageBmp ?: return
         if (frontCorners.size != 4 || backCorners.size != 4) return
@@ -198,13 +207,23 @@ fun PdfCardSlicerScreen(
             return
         }
         isBusy = true
-        busyLabel = "Slicing HD cards ($selectedDpi DPI)..."
+        busyLabel = "Rendering Ultra-HD cards ($selectedDpi DPI)..."
         val fc = frontCorners
         val bc = backCorners
         val d = selectedDpi
+        val pdfFile = unlockedFile
+        val pIdx = pageIndex
+        val pw = bmp.width
+        val ph = bmp.height
         scope.launch(Dispatchers.Default) {
-            val fWarped = PdfCardSlicerEngine.prepareCardForDpi(warp(bmp, fc, null), d, false)
-            val bWarped = PdfCardSlicerEngine.prepareCardForDpi(warp(bmp, bc, null), d, false)
+            val fWarped = (if (pdfFile != null && isAxisAlignedRect(fc)) {
+                PdfCardSlicerEngine.sliceCardFromPdfVector(pdfFile, pIdx, pw, ph, fc, d)
+            } else null) ?: PdfCardSlicerEngine.prepareCardForDpi(warp(bmp, fc, null), d, false)
+
+            val bWarped = (if (pdfFile != null && isAxisAlignedRect(bc)) {
+                PdfCardSlicerEngine.sliceCardFromPdfVector(pdfFile, pIdx, pw, ph, bc, d)
+            } else null) ?: PdfCardSlicerEngine.prepareCardForDpi(warp(bmp, bc, null), d, false)
+
             withContext(Dispatchers.Main) {
                 slicedCards = listOf(fWarped, bWarped)
                 isBusy = false
@@ -531,7 +550,7 @@ fun PdfCardSlicerScreen(
                     lastViewH = size.height
                     val (s, o) = transform(size.width, size.height)
                     withTransform({ translate(o.x, o.y); scale(s, s, Offset.Zero) }) {
-                        drawImage(image, filterQuality = FilterQuality.Low)
+                        drawImage(image, filterQuality = if (zoom > 1.3f) FilterQuality.Medium else FilterQuality.Low)
                     }
 
                     // Draw inactive quad first, then active quad on top in crisp Teal (#0F766E)
