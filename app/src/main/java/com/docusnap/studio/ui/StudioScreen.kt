@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -81,17 +82,16 @@ fun StudioScreen(
     }
 
     Scaffold(bottomBar = {
-        NavigationBar {
-            listOf("Upload" to Icons.Default.Upload, "Sheet" to Icons.Default.Description, "Layout" to Icons.Default.GridView)
-                .forEachIndexed { i, (name, icon) ->
-                    NavigationBarItem(
-                        selected = tab == i,
-                        onClick = { tab = i; full = false },
-                        icon = { Icon(icon, null) },
-                        label = { Text(name, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Medium) }
-                    )
-                }
-        }
+        EprintBottomBar(
+            items = listOf(
+                "Upload" to Icons.Default.Upload,
+                "Sheet" to Icons.Default.Description,
+                "Layout" to Icons.Default.GridView
+            ),
+            selectedIndex = tab,
+            isDark = colors.background.luminance() < 0.5f,
+            onSelect = { tab = it; full = false }
+        )
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0B2222)).clipToBounds()) {
@@ -175,15 +175,15 @@ fun StudioScreen(
                 }
             }
             if (!full) Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 when (tab) {
-                    0 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    0 -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("Front", "Back").forEachIndexed { i, side ->
                             val hasCard = cards[i] != null
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = colors.surfaceVariant.copy(alpha = 0.45f),
                                 border = BorderStroke(
                                     1.dp,
@@ -192,24 +192,24 @@ fun StudioScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                             Icon(
                                                 imageVector = if (i == 0) Icons.Default.CreditCard else Icons.Default.Badge,
                                                 contentDescription = null,
                                                 tint = colors.primary,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(16.dp)
                                             )
                                             Text(
                                                 text = "$side Card",
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                                             )
                                         }
                                         Surface(
@@ -218,42 +218,42 @@ fun StudioScreen(
                                         ) {
                                             Text(
                                                 text = if (hasCard) "Added ✓" else "Empty",
-                                                fontSize = 11.sp,
+                                                fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (hasCard) Color(0xFF10B981) else colors.onSurfaceVariant,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
                                         Button(
                                             onClick = { onPick(i) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
+                                            shape = RoundedCornerShape(9.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = Color(0xFF0F766E),
                                                 contentColor = Color.White
                                             ),
-                                            modifier = Modifier.weight(1.15f)
+                                            modifier = Modifier.weight(1.15f).heightIn(min = 34.dp)
                                         ) {
-                                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Add Gallery", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("Add Gallery", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         OutlinedButton(
                                             onClick = { onScan(i) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
-                                            border = BorderStroke(1.5.dp, Color(0xFF06B6D4)),
+                                            shape = RoundedCornerShape(9.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
+                                            border = BorderStroke(1.3.dp, Color(0xFF06B6D4)),
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF06B6D4)),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f).heightIn(min = 34.dp)
                                         ) {
-                                            Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Auto Scan", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("Auto Scan", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -369,20 +369,20 @@ fun StudioScreen(
                 // Single-tap toggles visible on all tabs (Cut Line ON/OFF & CR-80 Round 3.18mm ON/OFF)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Surface(
                         onClick = { cut = !cut },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(9.dp),
                         color = if (cut) Color(0xFF0F766E) else colors.surfaceVariant.copy(alpha = 0.55f),
                         border = BorderStroke(
-                            if (cut) 1.4.dp else 1.dp,
+                            if (cut) 1.3.dp else 1.dp,
                             if (cut) Color(0xFF2DD4BF) else colors.outline.copy(alpha = 0.45f)
                         ),
                         modifier = Modifier.weight(1f)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
@@ -390,12 +390,12 @@ fun StudioScreen(
                                 Icons.Default.ContentCut,
                                 contentDescription = null,
                                 tint = if (cut) Color.White else colors.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
-                            Spacer(Modifier.width(5.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 if (cut) "Cut Line: ON" else "Cut Line: OFF",
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (cut) Color.White else colors.onSurface,
                                 maxLines = 1
@@ -404,16 +404,16 @@ fun StudioScreen(
                     }
                     Surface(
                         onClick = { roundCorners = !roundCorners },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(9.dp),
                         color = if (roundCorners) Color(0xFF0F766E) else colors.surfaceVariant.copy(alpha = 0.55f),
                         border = BorderStroke(
-                            if (roundCorners) 1.4.dp else 1.dp,
+                            if (roundCorners) 1.3.dp else 1.dp,
                             if (roundCorners) Color(0xFF2DD4BF) else colors.outline.copy(alpha = 0.45f)
                         ),
                         modifier = Modifier.weight(1f)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
@@ -421,12 +421,12 @@ fun StudioScreen(
                                 Icons.Default.RoundedCorner,
                                 contentDescription = null,
                                 tint = if (roundCorners) Color.White else colors.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
-                            Spacer(Modifier.width(5.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 if (roundCorners) "Round 3.18mm" else "Square Corners",
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (roundCorners) Color.White else colors.onSurface,
                                 maxLines = 1
@@ -437,31 +437,31 @@ fun StudioScreen(
                 // Crisp full-width boxed export bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Button(
                         onClick = { export(true) },
                         enabled = ready && !busy,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E), contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp),
-                        modifier = Modifier.weight(1.25f)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1.25f).heightIn(min = 38.dp)
                     ) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("A4 PDF", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("A4 PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { export(false) },
                         enabled = ready && !busy,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.2.dp, if (ready && !busy) Color(0xFF0F766E) else colors.outline.copy(alpha = 0.35f)),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp),
-                        modifier = Modifier.weight(1f)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 38.dp)
                     ) {
-                        Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("JPG", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("JPG", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = {
@@ -469,14 +469,14 @@ fun StudioScreen(
                             printPdf(ctx, selDpi) { writePdf(it, snapshot, n, lines, fill, rounded) }
                         },
                         enabled = ready,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.2.dp, if (ready) Color(0xFF0F766E) else colors.outline.copy(alpha = 0.35f)),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp),
-                        modifier = Modifier.weight(1f)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 38.dp)
                     ) {
-                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Print", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("Print", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }

@@ -54,6 +54,10 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+private enum class MaskHandle {
+    NONE, TL, TR, BL, BR, TOP, BOTTOM, LEFT, RIGHT, MOVE
+}
+
 @Composable
 fun RedactScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -342,7 +346,7 @@ fun RedactScreen(onBack: () -> Unit) {
             }
 
             if (pageBmp == null) {
-                Text("Redact / Mask PDF", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text("Mask & Blur Your Documents", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
             } else {
                 Spacer(Modifier.weight(1f))
                 val canUndo = undoStack.isNotEmpty() && !isBusy
@@ -420,12 +424,33 @@ fun RedactScreen(onBack: () -> Unit) {
                     modifier = Modifier.padding(28.dp)
                 ) {
                     Box(
-                        modifier = Modifier.size(84.dp).background(Color(0xFF334155), CircleShape),
+                        modifier = Modifier
+                            .size(92.dp)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(Color(0xFF2DD4BF).copy(alpha = 0.40f), Color.Transparent)
+                                ),
+                                CircleShape
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Security, null, tint = Color(0xFF2DD4BF), modifier = Modifier.size(42.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            border = BorderStroke(2.dp, Color(0xFF99F6E4).copy(alpha = 0.9f)),
+                            modifier = Modifier
+                                .size(76.dp)
+                                .background(
+                                    Brush.linearGradient(listOf(Color(0xFF00D2A0), Color(0xFF059669))),
+                                    CircleShape
+                                )
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Security, null, tint = Color.White, modifier = Modifier.size(40.dp))
+                            }
+                        }
                     }
-                    Text("Redact / Mask PDF", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Mask & Blur Your Documents", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
                     Text(
                         "Hide QR codes, Aadhaar, VID, PAN, EPIC, Mobile & private details with smooth Blur, Pixelate, or White Strip — 100% offline. Locked PDFs unlock right here.",
                         color = Color(0xFF94A3B8),
@@ -462,6 +487,8 @@ fun RedactScreen(onBack: () -> Unit) {
                 val latestMaskStyle by rememberUpdatedState(maskStyle)
                 val latestStrength by rememberUpdatedState(maskStrength)
                 val latestRegions by rememberUpdatedState(regions)
+                val latestSelectedId by rememberUpdatedState(selectedRegionId)
+                var editingRect by remember { mutableStateOf<RectF?>(null) }
 
                 fun transform(vw: Float, vh: Float): Pair<Float, Offset> {
                     val s = minOf(vw / showBmp.width, vh / showBmp.height) * 0.94f * zoom
@@ -479,15 +506,76 @@ fun RedactScreen(onBack: () -> Unit) {
                                 val vh = size.height.toFloat()
                                 if (vw <= 0f || vh <= 0f) return@awaitEachGesture
                                 val (s0, o0) = transform(vw, vh)
+                                val bw = baseBmp.width.toFloat()
+                                val bh = baseBmp.height.toFloat()
                                 fun screenToNorm(pt: Offset): Offset {
-                                    val bx = ((pt.x - o0.x) / s0) / baseBmp.width.toFloat()
-                                    val by = ((pt.y - o0.y) / s0) / baseBmp.height.toFloat()
+                                    val bx = ((pt.x - o0.x) / s0) / bw
+                                    val by = ((pt.y - o0.y) / s0) / bh
                                     return Offset(bx.coerceIn(0f, 1f), by.coerceIn(0f, 1f))
                                 }
+                                fun rectToScreen(r: RectF): RectF = RectF(
+                                    o0.x + r.left * bw * s0,
+                                    o0.y + r.top * bh * s0,
+                                    o0.x + r.right * bw * s0,
+                                    o0.y + r.bottom * bh * s0
+                                )
 
-                                val startNorm = screenToNorm(down.position)
-                                var endNorm = startNorm
+                                val startPt = down.position
+                                val startNorm = screenToNorm(startPt)
+                                val cornerGrabPx = 28.dp.toPx()
+                                val edgeGrabPx = 20.dp.toPx()
+
+                                var targetEditId: Int? = null
+                                var activeHandle = MaskHandle.NONE
+                                var origRect: RectF? = null
+
+                                if (!latestMoveMode) {
+                                    // 1) Check selected box handles (4 corners + 4 edges + body move) first!
+                                    val curSel = latestRegions.firstOrNull { it.id == latestSelectedId }
+                                    if (curSel != null) {
+                                        val sr = rectToScreen(curSel.rect)
+                                        val mx = (sr.left + sr.right) * 0.5f
+                                        val my = (sr.top + sr.bottom) * 0.5f
+                                        activeHandle = when {
+                                            (startPt - Offset(sr.left, sr.top)).getDistance() <= cornerGrabPx -> MaskHandle.TL
+                                            (startPt - Offset(sr.right, sr.top)).getDistance() <= cornerGrabPx -> MaskHandle.TR
+                                            (startPt - Offset(sr.left, sr.bottom)).getDistance() <= cornerGrabPx -> MaskHandle.BL
+                                            (startPt - Offset(sr.right, sr.bottom)).getDistance() <= cornerGrabPx -> MaskHandle.BR
+                                            abs(startPt.y - sr.top) <= edgeGrabPx && startPt.x in (sr.left - edgeGrabPx * 0.5f)..(sr.right + edgeGrabPx * 0.5f) -> MaskHandle.TOP
+                                            abs(startPt.y - sr.bottom) <= edgeGrabPx && startPt.x in (sr.left - edgeGrabPx * 0.5f)..(sr.right + edgeGrabPx * 0.5f) -> MaskHandle.BOTTOM
+                                            abs(startPt.x - sr.left) <= edgeGrabPx && startPt.y in (sr.top - edgeGrabPx * 0.5f)..(sr.bottom + edgeGrabPx * 0.5f) -> MaskHandle.LEFT
+                                            abs(startPt.x - sr.right) <= edgeGrabPx && startPt.y in (sr.top - edgeGrabPx * 0.5f)..(sr.bottom + edgeGrabPx * 0.5f) -> MaskHandle.RIGHT
+                                            abs(startPt.x - mx) <= cornerGrabPx && abs(startPt.y - sr.top) <= edgeGrabPx -> MaskHandle.TOP
+                                            abs(startPt.x - mx) <= cornerGrabPx && abs(startPt.y - sr.bottom) <= edgeGrabPx -> MaskHandle.BOTTOM
+                                            abs(startPt.x - sr.left) <= edgeGrabPx && abs(startPt.y - my) <= cornerGrabPx -> MaskHandle.LEFT
+                                            abs(startPt.x - sr.right) <= edgeGrabPx && abs(startPt.y - my) <= cornerGrabPx -> MaskHandle.RIGHT
+                                            startPt.x in sr.left..sr.right && startPt.y in sr.top..sr.bottom -> MaskHandle.MOVE
+                                            else -> MaskHandle.NONE
+                                        }
+                                        if (activeHandle != MaskHandle.NONE) {
+                                            targetEditId = curSel.id
+                                            origRect = RectF(curSel.rect)
+                                        }
+                                    }
+
+                                    // 2) Otherwise check if touching inside any other existing box -> select & allow instant drag!
+                                    if (activeHandle == MaskHandle.NONE) {
+                                        val hit = latestRegions.lastOrNull { r ->
+                                            startNorm.x in r.rect.left..r.rect.right && startNorm.y in r.rect.top..r.rect.bottom
+                                        }
+                                        if (hit != null) {
+                                            targetEditId = hit.id
+                                            activeHandle = MaskHandle.MOVE
+                                            origRect = RectF(hit.rect)
+                                            selectedRegionId = hit.id
+                                            maskStyle = hit.style
+                                            maskStrength = hit.strength
+                                        }
+                                    }
+                                }
+
                                 var didPinch = false
+                                var didEditBox = false
                                 var totalDrag = 0f
 
                                 do {
@@ -496,6 +584,7 @@ fun RedactScreen(onBack: () -> Unit) {
                                     if (pressed.size >= 2) {
                                         didPinch = true
                                         drawingRect = null
+                                        editingRect = null
                                         val z = event.calculateZoom()
                                         val p = event.calculatePan()
                                         val oldZ = zoom
@@ -507,8 +596,8 @@ fun RedactScreen(onBack: () -> Unit) {
                                             zoom = 1f
                                             pan = Offset.Zero
                                         } else {
-                                            val maxX = (baseBmp.width * minOf(vw / baseBmp.width, vh / baseBmp.height) * 0.94f * newZ) * 0.65f + vw * 0.35f
-                                            val maxY = (baseBmp.height * minOf(vw / baseBmp.width, vh / baseBmp.height) * 0.94f * newZ) * 0.65f + vh * 0.35f
+                                            val maxX = (bw * minOf(vw / bw, vh / bh) * 0.94f * newZ) * 0.65f + vw * 0.35f
+                                            val maxY = (bh * minOf(vw / bw, vh / bh) * 0.94f * newZ) * 0.65f + vh * 0.35f
                                             pan = Offset(
                                                 (pan.x + p.x + adj.x).coerceIn(-maxX, maxX),
                                                 (pan.y + p.y + adj.y).coerceIn(-maxY, maxY)
@@ -521,14 +610,58 @@ fun RedactScreen(onBack: () -> Unit) {
                                         totalDrag += d.getDistance()
                                         if (latestMoveMode) {
                                             val (s, _) = transform(vw, vh)
-                                            val maxX = (baseBmp.width * s) * 0.65f + vw * 0.35f
-                                            val maxY = (baseBmp.height * s) * 0.65f + vh * 0.35f
+                                            val maxX = (bw * s) * 0.65f + vw * 0.35f
+                                            val maxY = (bh * s) * 0.65f + vh * 0.35f
                                             pan = Offset(
                                                 (pan.x + d.x).coerceIn(-maxX, maxX),
                                                 (pan.y + d.y).coerceIn(-maxY, maxY)
                                             )
-                                        } else if (totalDrag > 10f) {
-                                            endNorm = screenToNorm(ch.position)
+                                        } else if (activeHandle != MaskHandle.NONE && origRect != null && totalDrag > 4f) {
+                                            didEditBox = true
+                                            val curNorm = screenToNorm(ch.position)
+                                            val dx = curNorm.x - startNorm.x
+                                            val dy = curNorm.y - startNorm.y
+                                            val minW = 0.015f
+                                            val minH = 0.012f
+                                            var l = origRect.left
+                                            var t = origRect.top
+                                            var r = origRect.right
+                                            var b = origRect.bottom
+
+                                            when (activeHandle) {
+                                                MaskHandle.MOVE -> {
+                                                    val boxW = r - l
+                                                    val boxH = b - t
+                                                    l = (l + dx).coerceIn(0f, (1f - boxW).coerceAtLeast(0f))
+                                                    t = (t + dy).coerceIn(0f, (1f - boxH).coerceAtLeast(0f))
+                                                    r = l + boxW
+                                                    b = t + boxH
+                                                }
+                                                MaskHandle.TL -> {
+                                                    l = (l + dx).coerceIn(0f, r - minW)
+                                                    t = (t + dy).coerceIn(0f, b - minH)
+                                                }
+                                                MaskHandle.TR -> {
+                                                    r = (r + dx).coerceIn(l + minW, 1f)
+                                                    t = (t + dy).coerceIn(0f, b - minH)
+                                                }
+                                                MaskHandle.BL -> {
+                                                    l = (l + dx).coerceIn(0f, r - minW)
+                                                    b = (b + dy).coerceIn(t + minH, 1f)
+                                                }
+                                                MaskHandle.BR -> {
+                                                    r = (r + dx).coerceIn(l + minW, 1f)
+                                                    b = (b + dy).coerceIn(t + minH, 1f)
+                                                }
+                                                MaskHandle.TOP -> t = (t + dy).coerceIn(0f, b - minH)
+                                                MaskHandle.BOTTOM -> b = (b + dy).coerceIn(t + minH, 1f)
+                                                MaskHandle.LEFT -> l = (l + dx).coerceIn(0f, r - minW)
+                                                MaskHandle.RIGHT -> r = (r + dx).coerceIn(l + minW, 1f)
+                                                MaskHandle.NONE -> Unit
+                                            }
+                                            editingRect = RectF(l, t, r, b)
+                                        } else if (activeHandle == MaskHandle.NONE && totalDrag > 10f) {
+                                            val endNorm = screenToNorm(ch.position)
                                             drawingRect = RectF(
                                                 min(startNorm.x, endNorm.x),
                                                 min(startNorm.y, endNorm.y),
@@ -540,10 +673,19 @@ fun RedactScreen(onBack: () -> Unit) {
                                     }
                                 } while (event.changes.any { it.pressed })
 
+                                val finishedEdit = editingRect
                                 val draft = drawingRect
+                                editingRect = null
                                 drawingRect = null
+
                                 if (!didPinch && !latestMoveMode) {
-                                    if (draft != null && (draft.width() > 0.015f || draft.height() > 0.012f)) {
+                                    if (didEditBox && finishedEdit != null && targetEditId != null) {
+                                        pushUndo(latestRegions)
+                                        regions = latestRegions.map {
+                                            if (it.id == targetEditId) it.copy(rect = finishedEdit) else it
+                                        }
+                                        selectedRegionId = targetEditId
+                                    } else if (draft != null && (draft.width() > 0.015f || draft.height() > 0.012f)) {
                                         val safeRect = RectF(
                                             draft.left,
                                             draft.top,
@@ -555,14 +697,15 @@ fun RedactScreen(onBack: () -> Unit) {
                                         regions = latestRegions + newReg
                                         selectedRegionId = newReg.id
                                     } else if (totalDrag <= 12f) {
-                                        // Tap selects an existing mask box (to change style or delete it)
                                         val hit = latestRegions.lastOrNull { r ->
                                             startNorm.x in r.rect.left..r.rect.right && startNorm.y in r.rect.top..r.rect.bottom
                                         }
-                                        selectedRegionId = if (hit?.id == selectedRegionId) null else hit?.id
                                         if (hit != null) {
+                                            selectedRegionId = hit.id
                                             maskStyle = hit.style
                                             maskStrength = hit.strength
+                                        } else {
+                                            selectedRegionId = null
                                         }
                                     }
                                 }
@@ -574,25 +717,50 @@ fun RedactScreen(onBack: () -> Unit) {
                         drawImage(img, filterQuality = if (zoom > 1.3f) FilterQuality.Medium else FilterQuality.Low)
                     }
 
-                    // Highlight selected box cleanly so user can delete or restyle it
+                    // Draw movable/resizable box frame with crisp corner circles + center edge bars!
                     val selId = selectedRegionId
-                    if (selId != null) {
-                        val reg = regions.firstOrNull { it.id == selId }
-                        if (reg != null) {
-                            val l = o.x + reg.rect.left * showBmp.width * s
-                            val t = o.y + reg.rect.top * showBmp.height * s
-                            val r = o.x + reg.rect.right * showBmp.width * s
-                            val b = o.y + reg.rect.bottom * showBmp.height * s
-                            drawRect(
-                                color = Color(0xFF2DD4BF),
-                                topLeft = Offset(l, t),
-                                size = Size(r - l, b - t),
-                                style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f)))
-                            )
+                    val activeBox = editingRect ?: regions.firstOrNull { it.id == selId }?.rect
+                    if (activeBox != null) {
+                        val l = o.x + activeBox.left * showBmp.width * s
+                        val t = o.y + activeBox.top * showBmp.height * s
+                        val r = o.x + activeBox.right * showBmp.width * s
+                        val b = o.y + activeBox.bottom * showBmp.height * s
+                        val boxW = r - l
+                        val boxH = b - t
+
+                        if (editingRect != null) {
+                            drawRect(Color(0x332DD4BF), Offset(l, t), Size(boxW, boxH))
+                        }
+                        drawRect(
+                            color = Color(0xFF2DD4BF),
+                            topLeft = Offset(l, t),
+                            size = Size(boxW, boxH),
+                            style = Stroke(width = 2.4.dp.toPx(), pathEffect = if (editingRect == null) PathEffect.dashPathEffect(floatArrayOf(12f, 8f)) else null)
+                        )
+                        // Center edge resize bars (top, bottom, left, right)
+                        val barHalf = min(10.dp.toPx(), max(4.dp.toPx(), min(boxW, boxH) * 0.25f))
+                        val barThick = 3.5.dp.toPx()
+                        val mx = (l + r) * 0.5f
+                        val my = (t + b) * 0.5f
+                        drawLine(Color.White, Offset(mx - barHalf, t), Offset(mx + barHalf, t), barThick, StrokeCap.Round)
+                        drawLine(Color.White, Offset(mx - barHalf, b), Offset(mx + barHalf, b), barThick, StrokeCap.Round)
+                        drawLine(Color.White, Offset(l, my - barHalf), Offset(l, my + barHalf), barThick, StrokeCap.Round)
+                        drawLine(Color.White, Offset(r, my - barHalf), Offset(r, my + barHalf), barThick, StrokeCap.Round)
+
+                        // 4 corner resize handles (white fill + teal border!)
+                        val handleR = 7.dp.toPx()
+                        listOf(
+                            Offset(l, t),
+                            Offset(r, t),
+                            Offset(l, b),
+                            Offset(r, b)
+                        ).forEach { pt ->
+                            drawCircle(Color.White, handleR, pt)
+                            drawCircle(Color(0xFF0F766E), handleR, pt, style = Stroke(2.2.dp.toPx()))
                         }
                     }
 
-                    // Live dashed outline while dragging a new mask box
+                    // Live dashed outline while dragging a brand-new mask box
                     val draft = drawingRect
                     if (draft != null) {
                         val l = o.x + draft.left * showBmp.width * s
@@ -673,10 +841,41 @@ fun RedactScreen(onBack: () -> Unit) {
         if (pageBmp != null) {
             Surface(color = Color(0xFF101F27), border = BorderStroke(1.dp, Color(0xFF1E3745))) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Row 1: Auto Hide + Move toggle + Page switcher + Open new file
+                    // Row 1: Strength slider placed safely ABOVE style buttons (away from Android bottom gesture bar!)
+                    if (maskStyle != RedactMaskStyle.WHITE) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Strength", color = Color(0xFFCBD5E1), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Slider(
+                                value = maskStrength,
+                                onValueChange = { v ->
+                                    maskStrength = v
+                                    val sid = selectedRegionId
+                                    if (sid != null) {
+                                        regions = regions.map { if (it.id == sid) it.copy(strength = v) else it }
+                                    }
+                                },
+                                valueRange = 0.2f..1f,
+                                modifier = Modifier.weight(1f).height(32.dp),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color(0xFF2DD4BF),
+                                    activeTrackColor = Color(0xFF2DD4BF),
+                                    inactiveTrackColor = Color(0xFF254454)
+                                )
+                            )
+                            Text("${(maskStrength * 100f).roundToInt()}%", color = Color(0xFF2DD4BF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Row 2: Auto Hide + Move toggle + Page switcher + Open new file
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -727,7 +926,7 @@ fun RedactScreen(onBack: () -> Unit) {
                         }
                     }
 
-                    // Row 2: Mask Styles (Blur | Pixelate | White Strip)
+                    // Row 3: Mask Styles (Blur | Pixelate | White Strip)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -770,35 +969,6 @@ fun RedactScreen(onBack: () -> Unit) {
                                     Text(st.label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                             }
-                        }
-                    }
-
-                    // Row 3: Strength slider (for Blur / Pixelate)
-                    if (maskStyle != RedactMaskStyle.WHITE) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("Strength", color = Color(0xFFCBD5E1), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                            Slider(
-                                value = maskStrength,
-                                onValueChange = { v ->
-                                    maskStrength = v
-                                    val sid = selectedRegionId
-                                    if (sid != null) {
-                                        regions = regions.map { if (it.id == sid) it.copy(strength = v) else it }
-                                    }
-                                },
-                                valueRange = 0.2f..1f,
-                                modifier = Modifier.weight(1f).height(24.dp),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color(0xFF2DD4BF),
-                                    activeTrackColor = Color(0xFF2DD4BF),
-                                    inactiveTrackColor = Color(0xFF254454)
-                                )
-                            )
-                            Text("${(maskStrength * 100f).roundToInt()}%", color = Color(0xFF2DD4BF), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

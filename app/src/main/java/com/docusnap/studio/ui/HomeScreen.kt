@@ -5,9 +5,12 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -66,7 +70,7 @@ private val eprintTools = listOf(
     EprintTool("pdf_merge", "Merge PDFs", "Combine & reorder PDFs", "PDF Suite", Icons.Default.CallMerge, Color(0xFFEA580C)),
     EprintTool("pdf_split", "Split / Extract", "Save selected pages", "PDF Suite", Icons.Default.CallSplit, Color(0xFFF97316)),
     EprintTool("pdf_sign", "Sign PDF", "Pad, resize, rotate & place", "PDF Suite", Icons.Default.Draw, Color(0xFF2563EB)),
-    EprintTool("pdf_redact", "Redact / Mask PDF", "Auto & manual blur/pixelate/white", "PDF Suite", Icons.Default.Security, Color(0xFF334155), isLive = true),
+    EprintTool("pdf_redact", "Mask & Blur Your Documents", "Auto & manual blur/pixelate/white", "PDF Suite", Icons.Default.Security, Color(0xFF00B894), isLive = true),
     EprintTool("pdf_rotate", "Rotate & Reorder", "Turn, sort or drop pages", "PDF Suite", Icons.Default.RotateRight, Color(0xFFB45309)),
     EprintTool("pdf_watermark", "Page No. & Watermark", "Number pages & text mark", "PDF Suite", Icons.Default.TextFields, Color(0xFF6366F1)),
     EprintTool("pdf_reader", "Fast PDF Reader", "Open, zoom & read PDFs", "PDF Suite", Icons.Default.MenuBook, Color(0xFF0F766E))
@@ -99,26 +103,16 @@ fun HomeScreen(
     Scaffold(
         containerColor = colors.background,
         bottomBar = {
-            NavigationBar(containerColor = cardBg) {
-                NavigationBarItem(
-                    selected = bottomTab == 0,
-                    onClick = { bottomTab = 0 },
-                    icon = { Icon(Icons.Default.GridView, null) },
-                    label = { Text("Home") }
-                )
-                NavigationBarItem(
-                    selected = bottomTab == 1,
-                    onClick = { bottomTab = 1 },
-                    icon = { Icon(Icons.Default.FolderCopy, null) },
-                    label = { Text("My Files") }
-                )
-                NavigationBarItem(
-                    selected = bottomTab == 2,
-                    onClick = { bottomTab = 2 },
-                    icon = { Icon(Icons.Default.VerifiedUser, null) },
-                    label = { Text("Info") }
-                )
-            }
+            EprintBottomBar(
+                items = listOf(
+                    "Home" to Icons.Default.GridView,
+                    "My Files" to Icons.Default.FolderCopy,
+                    "Info" to Icons.Default.VerifiedUser
+                ),
+                selectedIndex = bottomTab,
+                isDark = isDark,
+                onSelect = { bottomTab = it }
+            )
         }
     ) { pad ->
         when (bottomTab) {
@@ -273,15 +267,35 @@ private fun ToolCardRow(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Top
                     ) {
+                        val isGlowShield = tool.id == "pdf_redact"
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(if (isGlowShield) 40.dp else 38.dp)
                                 .background(
-                                    if (tool.isLive) tool.iconColor else tool.iconColor.copy(alpha = 0.75f),
-                                    RoundedCornerShape(11.dp)
+                                    brush = if (isGlowShield) {
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF00D2A0), Color(0xFF059669))
+                                        )
+                                    } else {
+                                        Brush.linearGradient(
+                                            listOf(
+                                                if (tool.isLive) tool.iconColor else tool.iconColor.copy(alpha = 0.75f),
+                                                if (tool.isLive) tool.iconColor else tool.iconColor.copy(alpha = 0.75f)
+                                            )
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(12.dp)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
+                            if (isGlowShield) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.Transparent,
+                                    border = BorderStroke(1.5.dp, Color(0xFF99F6E4).copy(alpha = 0.9f)),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {}
+                            }
                             Icon(tool.icon, contentDescription = tool.title, tint = Color.White, modifier = Modifier.size(21.dp))
                         }
                         if (!tool.isLive) {
@@ -303,9 +317,10 @@ private fun ToolCardRow(
                     Text(
                         text = tool.title,
                         fontSize = 13.sp,
+                        lineHeight = 15.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(2.dp))
@@ -320,6 +335,109 @@ private fun ToolCardRow(
             }
         }
         if (pair.size == 1) Spacer(Modifier.weight(1f))
+    }
+}
+
+/**
+ * Shared glossy, buttery-smooth Teal active-pill bottom bar used across HomeScreen & StudioScreen.
+ * Active tab fills smoothly with rich Eprint teal + glowing top sheen; inactive tabs stay clean white/crisp.
+ */
+@Composable
+internal fun EprintBottomBar(
+    items: List<Pair<String, ImageVector>>,
+    selectedIndex: Int,
+    isDark: Boolean,
+    onSelect: (Int) -> Unit
+) {
+    val barBg = if (isDark) Color(0xFF0A1922) else Color.White
+    val topLine = if (isDark) Color(0xFF1F4454) else Color(0xFFD5E4E8)
+    Surface(
+        color = barBg,
+        tonalElevation = 0.dp,
+        shadowElevation = if (isDark) 0.dp else 6.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+            HorizontalDivider(thickness = 1.dp, color = topLine)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items.forEachIndexed { idx, (label, icon) ->
+                    val active = idx == selectedIndex
+                    val pillColor by animateColorAsState(
+                        targetValue = if (active) Color(0xFF0F766E) else Color.Transparent,
+                        animationSpec = tween(150),
+                        label = "barPillColor"
+                    )
+                    val borderColor by animateColorAsState(
+                        targetValue = if (active) Color(0xFF2DD4BF).copy(alpha = 0.85f) else Color.Transparent,
+                        animationSpec = tween(150),
+                        label = "barPillBorder"
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = when {
+                            active -> Color.White
+                            isDark -> Color.White.copy(alpha = 0.86f)
+                            else -> Color(0xFF334155)
+                        },
+                        animationSpec = tween(150),
+                        label = "barItemTint"
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(13.dp),
+                        color = pillColor,
+                        border = if (active) BorderStroke(1.dp, borderColor) else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(13.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onSelect(idx) }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    if (active) {
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color(0xFF14B8A6).copy(alpha = 0.28f),
+                                                Color.Transparent
+                                            )
+                                        )
+                                    } else {
+                                        Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                                    }
+                                )
+                                .padding(vertical = 6.dp, horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = label,
+                                    color = contentColor,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
