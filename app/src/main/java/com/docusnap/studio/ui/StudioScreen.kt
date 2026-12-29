@@ -49,6 +49,7 @@ fun StudioScreen(
     var copies by rememberSaveable { mutableIntStateOf(1) }
     var dpi by rememberSaveable { mutableIntStateOf(initialDpi) }
     var cut by rememberSaveable { mutableStateOf(true) }
+    var roundCorners by rememberSaveable { mutableStateOf(false) }
     var largeFill by rememberSaveable { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
@@ -60,17 +61,19 @@ fun StudioScreen(
     BackHandler(onBack = onBack)
 
     fun export(pdf: Boolean) {
-        val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill; val selDpi = dpi
+        val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill; val selDpi = dpi; val rounded = roundCorners
         busy = true
         scope.launch {
             val message = try {
                 withContext(Dispatchers.IO) {
                     save(ctx, pdf) {
-                        if (pdf) writePdf(it, snapshot, n, lines, fill)
-                        else writeJpg(it, snapshot, n, lines, fill, selDpi)
+                        if (pdf) writePdf(it, snapshot, n, lines, fill, rounded)
+                        else writeJpg(it, snapshot, n, lines, fill, selDpi, rounded)
                     }
                 }
-                if (pdf) "Saved $selDpi DPI PDF to Download/Eprint" else "Saved $selDpi DPI JPG to Pictures/Eprint"
+                val eff = PdfCardSlicerEngine.effectiveCardDpi(selDpi)
+                val dpiTag = if (eff == selDpi) "$selDpi DPI" else "$selDpi ($eff eff. DPI)"
+                if (pdf) "Saved $dpiTag PDF to Download/Eprint" else "Saved $dpiTag JPG to Pictures/Eprint"
             } catch (e: Exception) { "Could not save. Check free storage and try again." }
             busy = false
             Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
@@ -130,7 +133,7 @@ fun StudioScreen(
                         c.save()
                         c.translate((size.width - A4W * s) / 2 + pan.x, (size.height - A4H * s) / 2 + pan.y)
                         c.scale(s, s)
-                        drawSheet(c, cards, copies, cut, largeFill)
+                        drawSheet(c, cards, copies, cut, largeFill, roundCorners)
                         c.restore()
                     }
                 }
@@ -361,25 +364,73 @@ fun StudioScreen(
                                 }
                             }
                         }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = colors.surfaceVariant.copy(alpha = 0.45f),
-                            border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth()
+                    }
+                }
+                // Single-tap toggles visible on all tabs (Cut Line ON/OFF & CR-80 Round 3.18mm ON/OFF)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = { cut = !cut },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (cut) Color(0xFF0F766E) else colors.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(
+                            if (cut) 1.4.dp else 1.dp,
+                            if (cut) Color(0xFF2DD4BF) else colors.outline.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.ContentCut, contentDescription = null, tint = colors.primary, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    "Dashed Cutting Lines",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Switch(cut, { cut = it })
-                            }
+                            Icon(
+                                Icons.Default.ContentCut,
+                                contentDescription = null,
+                                tint = if (cut) Color.White else colors.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                if (cut) "Cut Line: ON" else "Cut Line: OFF",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (cut) Color.White else colors.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { roundCorners = !roundCorners },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (roundCorners) Color(0xFF0F766E) else colors.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(
+                            if (roundCorners) 1.4.dp else 1.dp,
+                            if (roundCorners) Color(0xFF2DD4BF) else colors.outline.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                Icons.Default.RoundedCorner,
+                                contentDescription = null,
+                                tint = if (roundCorners) Color.White else colors.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                if (roundCorners) "Round 3.18mm" else "Square Corners",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (roundCorners) Color.White else colors.onSurface,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -414,8 +465,8 @@ fun StudioScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill; val selDpi = dpi
-                            printPdf(ctx, selDpi) { writePdf(it, snapshot, n, lines, fill) }
+                            val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill; val selDpi = dpi; val rounded = roundCorners
+                            printPdf(ctx, selDpi) { writePdf(it, snapshot, n, lines, fill, rounded) }
                         },
                         enabled = ready,
                         shape = RoundedCornerShape(12.dp),

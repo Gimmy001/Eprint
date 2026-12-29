@@ -36,8 +36,8 @@ enum class SlicerCardType(
         description = "Auto-snap bottom Front & Back cards from UIDAI e-Aadhaar PDF (unlocks password too).",
         passwordHint = "First 4 letters of Name (CAPS) + Birth Year (e.g. ANIL1995)",
         defaultPageIndex = 0,
-        frontRegion = floatArrayOf(0.03f, 0.690f, 0.50f, 0.960f),
-        backRegion = floatArrayOf(0.50f, 0.690f, 0.97f, 0.960f)
+        frontRegion = floatArrayOf(0.02f, 0.650f, 0.50f, 0.970f),
+        backRegion = floatArrayOf(0.50f, 0.650f, 0.98f, 0.970f)
     ),
     PAN(
         id = "epan_slicer",
@@ -174,11 +174,16 @@ object PdfCardSlicerEngine {
     }
 
     /**
-     * 2-stage smart auto-detector for e-Aadhaar, e-PAN & e-Voter A4 PDFs:
-     * 1) Finds the true solid card-pair vertical band [bandTop, bandBottom], ignoring thin header/instruction text lines.
-     * 2) Splits Front & Back along the center vertical cut-gap and snaps tightly to each card's real printed edges.
+     * Structural & edge-aware auto-detector for e-Aadhaar, e-PAN & e-Voter A4 PDFs:
+     * - AADHAAR: dedicated outer-frame + bottom border + horizontal dashed scissors-line detector (never clips header/footer/VID/QR).
+     * - VOTER: solid dark outer vertical border detector first (fixes pale right edge on Back card) with density fallback.
+     * - PAN: density edge detector with narrow center "Fold" text skip guard.
      */
     fun detectCardQuads(pageBmp: Bitmap, type: SlicerCardType): Pair<List<Offset>, List<Offset>> {
+        if (type == SlicerCardType.AADHAAR) {
+            return detectAadhaarQuads(pageBmp)
+        }
+
         val w = pageBmp.width
         val h = pageBmp.height
         val cardAspect = 85.6f / 54.0f
@@ -225,10 +230,7 @@ object PdfCardSlicerEngine {
             if (ly + 1 < rh) rowDark[ly + 1] = dk
         }
 
-        // For PAN & VOTER, cards have strong tinted fill separated by clear white gaps.
-        // For AADHAAR, cards have solid bottom band + clear vertical side borders + dashed cut gap above.
-        val isTintedCard = type == SlicerCardType.PAN || type == SlicerCardType.VOTER
-        val activeThreshold = if (isTintedCard) 0.28f else 0.14f
+        val activeThreshold = 0.28f
 
         // Collect contiguous active vertical segments separated by white gaps >= 4px
         val segments = mutableListOf<Pair<Int, Int>>()
@@ -238,8 +240,7 @@ object PdfCardSlicerEngine {
         val minSegH = max(24, (h * 0.09f).roundToInt())
 
         for (ly in 0 until rh) {
-            val isActive = if (isTintedCard) rowFill[ly] >= activeThreshold else (rowFill[ly] >= activeThreshold || rowDark[ly] >= 0.08f)
-            if (isActive) {
+            if (rowFill[ly] >= activeThreshold) {
                 if (segStart == -1) segStart = ly
                 gapRun = 0
             } else if (segStart != -1) {
@@ -281,7 +282,6 @@ object PdfCardSlicerEngine {
             }
         }
 
-        // If Aadhaar's thin scissor line bridged text & card, locate the sharp solid card top/bottom inside the band
         var bandTop: Int
         var bandBottom: Int
         if (bestBand != null) {
@@ -289,7 +289,6 @@ object PdfCardSlicerEngine {
             bandBottom = bestBand.second
             val bH = bandBottom - bandTop + 1
             if (bH > idealPairH * 1.18f) {
-                // Trim weak instruction-text overhang from the top by sliding an ideal-height window
                 val winH = idealPairH.roundToInt().coerceIn(minSegH, bH)
                 var bestWinTop = bandTop
                 var bestWinFill = -1f
@@ -309,73 +308,13 @@ object PdfCardSlicerEngine {
                 bandBottom = (bestWinTop + winH - 1).coerceAtMost(rh - 1)
             }
         } else {
-            // Clean fallback to known official A4 template coordinates per card type
             val (ft, fb) = when (type) {
-                SlicerCardType.AADHAAR -> 0.706f to 0.946f
                 SlicerCardType.PAN -> 0.770f to 0.950f
                 SlicerCardType.VOTER -> 0.118f to 0.298f
+                SlicerCardType.AADHAAR -> 0.706f to 0.946f
             }
             bandTop = ((ft * h).roundToInt() - ry0).coerceIn(0, rh - 10)
             bandBottom = ((fb * h).roundToInt() - ry0).coerceIn(bandTop + 10, rh - 1)
-        }
-
-        // e-Aadhaar SPECIFIC: Official UIDAI layout puts the white header band
-        // (Ashok Stambh emblem + orange/green Bharat Sarkar + Aadhaar logo) ABOVE the tinted card body,
-        // directly below the horizontal dashed scissors cut-line (--- ✂ ---).
-        // Walk upward to include the full emblem/header strip and snap cleanly right below the cut line!
-        if (type == SlicerCardType.AADHAAR) {
-            val scanTopLimit = max(0, bandTop - (h * 0.085f).roundToInt())
-            var detectedCutLineY = -1
-            for (ly in bandTop downTo scanTopLimit) {
-                val rowOff = ly * rw
-                var transitions = 0
-                var darkCnt = 0
-                var samples = 0
-                var prevDark = false
-                val lxStart = (rw * 0.08f).roundToInt()
-                val lxEnd = (rw * 0.92f).roundToInt()
-                var lx = lxStart
-                while (lx < lxEnd) {
-                    val px = pixels[rowOff + lx]
-                    val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
-                    val lum = (r + g + b) / 3
-                    val isDark = lum < 175
-                    if (isDark) darkCnt++
-                    if (samples > 0 && isDark != prevDark) transitions++
-                    prevDark = isDark
-                    samples++
-                    lx += 2
-                }
-                val darkFrac = if (samples > 0) darkCnt.toFloat() / samples else 0f
-                // A horizontal dashed scissor cut-line has many dark/white dashes across the page width
-                if (transitions >= 18 && darkFrac in 0.06f..0.68f) {
-                    detectedCutLineY = ly
-                    // Keep checking slightly higher? No, first cut line directly above card body is exact.
-                    // Ensure it's not a text row directly inside the card body (must be above header strip)
-                    if (bandTop - ly >= (h * 0.012f).roundToInt()) break
-                }
-            }
-
-            if (detectedCutLineY >= 0 && (bandTop - detectedCutLineY) in 4..(h * 0.082f).roundToInt()) {
-                // Include a tiny 1-2px breathing room below the dashed line (no clipping of emblem!)
-                bandTop = (detectedCutLineY + 2).coerceAtMost(bandTop)
-            } else {
-                // Fallback upward scan: pull in the sparse emblem + Bharat Sarkar orange/green header
-                // until hitting a wide pure-white gap above the card header.
-                var highestHeaderRow = bandTop
-                var whiteRun = 0
-                val maxWhiteGap = max(8, (h * 0.018f).roundToInt())
-                for (ly in (bandTop - 1) downTo scanTopLimit) {
-                    if (rowFill[ly] >= 0.018f || rowDark[ly] >= 0.008f) {
-                        highestHeaderRow = ly
-                        whiteRun = 0
-                    } else {
-                        whiteRun++
-                        if (whiteRun >= maxWhiteGap) break
-                    }
-                }
-                bandTop = highestHeaderRow
-            }
         }
 
         // Strictly inside [bandTop, bandBottom], find center white cut-gap near x = 50%
@@ -401,22 +340,25 @@ object PdfCardSlicerEngine {
             }
         }
 
-        // Solid-card-edge horizontal refiner:
-        // Skips isolated 1-3px vertical dashed cut/fold lines surrounded by white space!
-        // That fixes e-Voter Back left edge (no center gap leak) AND tightens e-PAN margin cleanly.
+        // Horizontal edge refiner:
+        // - For VOTER: first locate the crisp continuous solid dark outer vertical border lines
+        //   (so even a pale/white right margin inside Back card is NEVER clipped!).
+        // - For PAN (and VOTER fallback): use sustained interior fill check, skipping center dashed/"Fold" marks.
         fun refineHorizontalBounds(xStart: Int, xEnd: Int): Pair<Float, Float> {
             val subW = (xEnd - xStart).coerceAtLeast(1)
             val bH = (bandBottom - bandTop + 1).coerceAtLeast(1)
-            val trimY = if (type == SlicerCardType.AADHAAR) (bH * 0.22f).roundToInt() else (bH * 0.08f).roundToInt()
+            val trimY = if (type == SlicerCardType.VOTER) (bH * 0.14f).roundToInt() else (bH * 0.08f).roundToInt()
             val y0 = (bandTop + trimY).coerceIn(bandTop, bandBottom)
             val y1 = (bandBottom - trimY).coerceIn(y0 + 4, bandBottom)
 
             val colFill = FloatArray(subW)
             val colDark = FloatArray(subW)
+            val colSolidDark = FloatArray(subW)
             for (i in 0 until subW) {
                 val lx = xStart + i
                 var fillHits = 0
                 var darkHits = 0
+                var solidHits = 0
                 var samples = 0
                 var ly = y0
                 while (ly <= y1) {
@@ -426,18 +368,44 @@ object PdfCardSlicerEngine {
                     val chroma = max(r, max(g, b)) - min(r, min(g, b))
                     if (lum < 245 || chroma > 8) fillHits++
                     if (lum < 190) darkHits++
+                    if (lum < 175) solidHits++
                     samples++
                     ly += 2
                 }
                 colFill[i] = if (samples > 0) fillHits.toFloat() / samples else 0f
                 colDark[i] = if (samples > 0) darkHits.toFloat() / samples else 0f
+                colSolidDark[i] = if (samples > 0) solidHits.toFloat() / samples else 0f
+            }
+
+            // VOTER: Snap directly to the continuous solid outer rectangle border lines!
+            // Dashed fold/cut lines only score ~0.35-0.52, while a real solid card frame scores >= 0.68.
+            if (type == SlicerCardType.VOTER) {
+                val edgeBand = (subW * 0.25f).roundToInt().coerceAtLeast(12)
+                var solidLeft = -1
+                for (i in 0 until min(edgeBand, subW)) {
+                    if (colSolidDark[i] >= 0.68f) {
+                        solidLeft = i
+                        break
+                    }
+                }
+                var solidRight = -1
+                for (i in (subW - 1) downTo max(0, subW - edgeBand)) {
+                    if (colSolidDark[i] >= 0.68f) {
+                        solidRight = i
+                        break
+                    }
+                }
+                if (solidLeft != -1 && solidRight != -1 && solidRight - solidLeft >= subW * 0.65f) {
+                    val padPx = max(1f, subW * 0.0025f)
+                    return (rx0 + xStart + solidLeft - padPx).coerceAtLeast(0f) to
+                        (rx0 + xStart + solidRight + padPx).coerceAtMost((w - 1).toFloat())
+                }
             }
 
             // Lookahead window immediately INSIDE the candidate edge (~1.6% of page width, 6..24 px).
-            // A dashed fold/cut line has fill ~0.00-0.06 right after it; a real card has sustained body fill!
             val lookWin = max(6, min(24, (rw * 0.016f).roundToInt()))
-            val minEdgeFill = if (isTintedCard) 0.24f else 0.16f
-            val minInteriorAvg = if (isTintedCard) 0.42f else 0.20f
+            val minEdgeFill = 0.24f
+            val minInteriorAvg = if (type == SlicerCardType.VOTER) 0.28f else 0.42f
 
             fun isRealEdge(idx: Int, dir: Int): Boolean {
                 if (colFill[idx] < minEdgeFill && colDark[idx] < 0.20f) return false
@@ -452,8 +420,7 @@ object PdfCardSlicerEngine {
                     k++
                 }
                 if (cnt < 3) return false
-                val interiorAvg = sum / cnt
-                return interiorAvg >= minInteriorAvg
+                return (sum / cnt) >= minInteriorAvg
             }
 
             var left = -1
@@ -477,8 +444,42 @@ object PdfCardSlicerEngine {
                 return (rx0 + xStart + inset) to (rx0 + xEnd - inset)
             }
 
-            // Tighten neatly with tiny protective pad so borders are never clipped
-            val padX = if (isTintedCard) subW * 0.004f else subW * 0.007f
+            // PAN: Skip narrow "Fold" text mark separated by a tiny white dip from the colored card edge
+            if (type == SlicerCardType.PAN) {
+                val maxSkip = min(22, (subW * 0.03f).roundToInt())
+                var gapStart = -1
+                for (i in (left + 1) until min(left + maxSkip, right - 40)) {
+                    if (colFill[i] < 0.16f) {
+                        gapStart = i
+                        break
+                    }
+                }
+                if (gapStart != -1) {
+                    for (i in gapStart until min(left + maxSkip + 12, right - 40)) {
+                        if (colFill[i] >= 0.35f) {
+                            left = i
+                            break
+                        }
+                    }
+                }
+                var rGapStart = -1
+                for (i in (right - 1) downTo max(right - maxSkip, left + 40)) {
+                    if (colFill[i] < 0.16f) {
+                        rGapStart = i
+                        break
+                    }
+                }
+                if (rGapStart != -1) {
+                    for (i in rGapStart downTo max(right - maxSkip - 12, left + 40)) {
+                        if (colFill[i] >= 0.35f) {
+                            right = i
+                            break
+                        }
+                    }
+                }
+            }
+
+            val padX = subW * 0.004f
             return (rx0 + xStart + left - padX).coerceAtLeast(0f) to
                 (rx0 + xStart + right + padX).coerceAtMost((w - 1).toFloat())
         }
@@ -486,10 +487,9 @@ object PdfCardSlicerEngine {
         val (fL, fR) = refineHorizontalBounds(0, (centerSplit - 2).coerceAtLeast(10))
         val (bL, bR) = refineHorizontalBounds((centerSplit + 2).coerceAtMost(rw - 10), rw)
 
-        val padYTop = if (type == SlicerCardType.AADHAAR) (bandBottom - bandTop) * 0.008f else (bandBottom - bandTop) * 0.006f
-        val padYBot = if (type == SlicerCardType.AADHAAR) (bandBottom - bandTop) * 0.010f else (bandBottom - bandTop) * 0.006f
-        val yT = (ry0 + bandTop - padYTop).coerceIn(0f, (h - 1).toFloat())
-        val yB = (ry0 + bandBottom + padYBot).coerceIn(yT + 20f, (h - 1).toFloat())
+        val padY = (bandBottom - bandTop) * 0.006f
+        val yT = (ry0 + bandTop - padY).coerceIn(0f, (h - 1).toFloat())
+        val yB = (ry0 + bandBottom + padY).coerceIn(yT + 20f, (h - 1).toFloat())
 
         val frontQuad = listOf(Offset(fL, yT), Offset(fR, yT), Offset(fR, yB), Offset(fL, yB))
         val backQuad = listOf(Offset(bL, yT), Offset(bR, yT), Offset(bR, yB), Offset(bL, yB))
@@ -497,9 +497,267 @@ object PdfCardSlicerEngine {
     }
 
     /**
+     * Dedicated structural line detector for UIDAI e-Aadhaar PDFs.
+     * Uses exact continuous PDF frame borders instead of QR fill density:
+     * 1) Solid bottom horizontal border -> yB
+     * 2) Solid outer left & right vertical borders -> fL, bR
+     * 3) Pure monochrome dashed scissors cut-line (--- ✂ ---) with white space above & below -> yT
+     * 4) Center vertical dashed line (and optional inner solid card borders) -> fR, bL
+     */
+    private fun detectAadhaarQuads(pageBmp: Bitmap): Pair<List<Offset>, List<Offset>> {
+        val w = pageBmp.width
+        val h = pageBmp.height
+        val cardAspect = 85.6f / 53.98f
+
+        val rx0 = (0.02f * w).roundToInt().coerceIn(0, w - 1)
+        val rx1 = (0.98f * w).roundToInt().coerceIn(rx0 + 40, w - 1)
+        val ry0 = (0.64f * h).roundToInt().coerceIn(0, h - 1)
+        val ry1 = (0.98f * h).roundToInt().coerceIn(ry0 + 60, h - 1)
+        val rw = rx1 - rx0 + 1
+        val rh = ry1 - ry0 + 1
+        val pixels = IntArray(rw * rh)
+        pageBmp.getPixels(pixels, 0, rw, rx0, ry0, rw, rh)
+
+        // 1) Bottom solid horizontal border (lowest continuous dark line with pure-white margin below)
+        var bottomY = -1
+        val scanBotMin = (rh * 0.50f).roundToInt()
+        val hx0 = (rw * 0.10f).roundToInt()
+        val hx1 = (rw * 0.90f).roundToInt()
+        for (ly in (rh - 2) downTo scanBotMin) {
+            val rowOff = ly * rw
+            var darkCnt = 0
+            var colorCnt = 0
+            var samples = 0
+            var lx = hx0
+            while (lx < hx1) {
+                val px = pixels[rowOff + lx]
+                val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
+                val lum = (r + g + b) / 3
+                val chroma = max(r, max(g, b)) - min(r, min(g, b))
+                if (lum < 195) darkCnt++
+                if (chroma > 28) colorCnt++
+                samples++
+                lx += 3
+            }
+            val darkFrac = if (samples > 0) darkCnt.toFloat() / samples else 0f
+            val colorFrac = if (samples > 0) colorCnt.toFloat() / samples else 0f
+            if (darkFrac >= 0.52f && colorFrac < 0.08f) {
+                bottomY = ly
+                break
+            }
+        }
+        if (bottomY == -1) {
+            bottomY = ((0.946f * h).roundToInt() - ry0).coerceIn(rh / 2, rh - 2)
+        }
+
+        // 2) Outer solid vertical left & right frame borders across bottom card region
+        val vy0 = max(0, bottomY - (h * 0.15f).roundToInt())
+        val vy1 = max(vy0 + 10, bottomY - 4)
+
+        fun colDarkFrac(lx: Int): Float {
+            var dark = 0
+            var samples = 0
+            var ly = vy0
+            while (ly <= vy1) {
+                val px = pixels[ly * rw + lx]
+                val lum = (Color.red(px) + Color.green(px) + Color.blue(px)) / 3
+                if (lum < 190) dark++
+                samples++
+                ly += 2
+            }
+            return if (samples > 0) dark.toFloat() / samples else 0f
+        }
+
+        val outerLeftSearchMax = (rw * 0.25f).roundToInt()
+        var outerLeft = -1
+        for (lx in 0 until outerLeftSearchMax) {
+            if (colDarkFrac(lx) >= 0.62f) {
+                outerLeft = lx
+                break
+            }
+        }
+        if (outerLeft == -1) outerLeft = ((0.08f * w).roundToInt() - rx0).coerceIn(0, rw / 4)
+
+        val outerRightSearchMin = (rw * 0.75f).roundToInt()
+        var outerRight = -1
+        for (lx in (rw - 1) downTo outerRightSearchMin) {
+            if (colDarkFrac(lx) >= 0.62f) {
+                outerRight = lx
+                break
+            }
+        }
+        if (outerRight == -1) outerRight = ((0.92f * w).roundToInt() - rx0).coerceIn(rw * 3 / 4, rw - 1)
+
+        val pairW = (outerRight - outerLeft).coerceAtLeast(100)
+        val singleCardW = pairW * 0.5f
+        val idealCardH = singleCardW / cardAspect
+
+        // 3) Pure monochrome horizontal dashed scissors cut-line (--- ✂ ---) ABOVE Bharat Sarkar / Ashoka emblem.
+        // Rejects colored banners (orange/green) and dense text rows by checking low color + white gap above/below.
+        val topSearchMin = max(4, bottomY - (idealCardH * 1.38f).roundToInt())
+        val topSearchMax = max(topSearchMin + 10, bottomY - (idealCardH * 0.90f).roundToInt())
+        val clX0 = (outerLeft + pairW * 0.04f).roundToInt().coerceIn(0, rw - 1)
+        val clX1 = (outerRight - pairW * 0.04f).roundToInt().coerceIn(clX0 + 20, rw - 1)
+
+        fun bandFillFrac(yStart: Int, yEnd: Int): Float {
+            val ys = yStart.coerceIn(0, rh - 1)
+            val ye = yEnd.coerceIn(ys, rh - 1)
+            var hits = 0
+            var samples = 0
+            var ly = ys
+            while (ly <= ye) {
+                val off = ly * rw
+                var lx = clX0
+                while (lx < clX1) {
+                    val px = pixels[off + lx]
+                    val lum = (Color.red(px) + Color.green(px) + Color.blue(px)) / 3
+                    if (lum < 225) hits++
+                    samples++
+                    lx += 4
+                }
+                ly += 2
+            }
+            return if (samples > 0) hits.toFloat() / samples else 1f
+        }
+
+        var topCutY = -1
+        var bestCutScore = -1f
+        for (ly in topSearchMax downTo topSearchMin) {
+            val rowOff = ly * rw
+            var transitions = 0
+            var darkCnt = 0
+            var colorCnt = 0
+            var samples = 0
+            var prevDark = false
+            var lx = clX0
+            while (lx < clX1) {
+                val px = pixels[rowOff + lx]
+                val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
+                val lum = (r + g + b) / 3
+                val chroma = max(r, max(g, b)) - min(r, min(g, b))
+                val isDark = lum < 185
+                if (isDark) darkCnt++
+                if (chroma > 28) colorCnt++
+                if (samples > 0 && isDark != prevDark) transitions++
+                prevDark = isDark
+                samples++
+                lx += 2
+            }
+            val darkFrac = if (samples > 0) darkCnt.toFloat() / samples else 0f
+            val colorFrac = if (samples > 0) colorCnt.toFloat() / samples else 0f
+            if (colorFrac < 0.06f && transitions >= 20 && darkFrac in 0.10f..0.80f) {
+                val above = bandFillFrac(ly - 10, ly - 4)
+                val below = bandFillFrac(ly + 4, ly + 10)
+                if (above < 0.22f && below < 0.28f) {
+                    val expectedY = bottomY - idealCardH * 1.13f
+                    val distPenalty = (kotlin.math.abs(ly - expectedY) / idealCardH).coerceAtMost(0.6f)
+                    val score = transitions * (1.2f - above - below) * (1.1f - distPenalty * 0.4f)
+                    if (score > bestCutScore) {
+                        bestCutScore = score
+                        topCutY = ly
+                    }
+                }
+            }
+        }
+        if (topCutY == -1) {
+            topCutY = (bottomY - (idealCardH * 1.13f).roundToInt()).coerceIn(0, bottomY - 40)
+        }
+
+        // 4) Center vertical dashed line (and snap cleanly to inner solid borders if present!)
+        val midX0 = (outerLeft + pairW * 0.45f).roundToInt().coerceIn(0, rw - 1)
+        val midX1 = (outerLeft + pairW * 0.55f).roundToInt().coerceIn(midX0 + 2, rw - 1)
+        val midY0 = (topCutY + 14).coerceIn(0, rh - 1)
+        val midY1 = (bottomY - 14).coerceIn(midY0 + 10, rh - 1)
+        val idealMid = (outerLeft + outerRight) / 2
+
+        var centerCutX = idealMid
+        var bestMidScore = -1f
+        for (lx in midX0..midX1) {
+            var transitions = 0
+            var darkCnt = 0
+            var colorCnt = 0
+            var samples = 0
+            var prevDark = false
+            var ly = midY0
+            while (ly <= midY1) {
+                val px = pixels[ly * rw + lx]
+                val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
+                val lum = (r + g + b) / 3
+                val chroma = max(r, max(g, b)) - min(r, min(g, b))
+                val isDark = lum < 190
+                if (isDark) darkCnt++
+                if (chroma > 28) colorCnt++
+                if (samples > 0 && isDark != prevDark) transitions++
+                prevDark = isDark
+                samples++
+                ly += 2
+            }
+            val darkFrac = if (samples > 0) darkCnt.toFloat() / samples else 0f
+            val colorFrac = if (samples > 0) colorCnt.toFloat() / samples else 0f
+            if (colorFrac < 0.06f && darkFrac in 0.08f..0.85f) {
+                val centerBias = 1f - (kotlin.math.abs(lx - idealMid).toFloat() / (pairW * 0.1f)).coerceAtMost(0.8f)
+                val score = transitions * 1.2f + darkFrac * 20f + centerBias * 10f
+                if (score > bestMidScore) {
+                    bestMidScore = score
+                    centerCutX = lx
+                }
+            }
+        }
+
+        val innerSearchSpan = max(8, (pairW * 0.025f).roundToInt())
+        fun innerSolidDark(lx: Int): Float {
+            var dark = 0
+            var samples = 0
+            var ly = midY0
+            while (ly <= midY1) {
+                val px = pixels[ly * rw + lx]
+                val lum = (Color.red(px) + Color.green(px) + Color.blue(px)) / 3
+                if (lum < 185) dark++
+                samples++
+                ly += 3
+            }
+            return if (samples > 0) dark.toFloat() / samples else 0f
+        }
+
+        var frontRight = centerCutX - 2
+        for (lx in (centerCutX - 3) downTo max(outerLeft + 40, centerCutX - innerSearchSpan)) {
+            if (innerSolidDark(lx) >= 0.62f) {
+                frontRight = lx + 1
+                break
+            }
+        }
+        var backLeft = centerCutX + 2
+        for (lx in (centerCutX + 3)..min(outerRight - 40, centerCutX + innerSearchSpan)) {
+            if (innerSolidDark(lx) >= 0.62f) {
+                backLeft = lx - 1
+                break
+            }
+        }
+
+        val fL = (rx0 + outerLeft - 1f).coerceIn(0f, (w - 1).toFloat())
+        val fR = (rx0 + frontRight).toFloat().coerceIn(fL + 40f, (w - 1).toFloat())
+        val bL = (rx0 + backLeft).toFloat().coerceIn(0f, (w - 1).toFloat())
+        val bR = (rx0 + outerRight + 1f).coerceIn(bL + 40f, (w - 1).toFloat())
+        val yT = (ry0 + topCutY + 2f).coerceIn(0f, (h - 1).toFloat())
+        val yB = (ry0 + bottomY + 2f).coerceIn(yT + 40f, (h - 1).toFloat())
+
+        val frontQuad = listOf(Offset(fL, yT), Offset(fR, yT), Offset(fR, yB), Offset(fL, yB))
+        val backQuad = listOf(Offset(bL, yT), Offset(bR, yT), Offset(bR, yB), Offset(bL, yB))
+        return frontQuad to backQuad
+    }
+
+    /** Effective card DPI mapping — keeps 300/600/900/1200 chips intact without ever dropping 900/1200 below 600. */
+    fun effectiveCardDpi(dpi: Int): Int = when {
+        dpi <= 300 -> 300
+        dpi <= 600 -> 600
+        dpi <= 900 -> 650
+        else -> 721
+    }
+
+    /**
      * Ultra-HD direct vector PDF card cropper!
      * Renders ONLY the selected card region directly from the PDF page via PdfRenderer + Matrix
-     * at true [dpi] resolution (zero upscaling from the preview bitmap, razor-sharp text & QR codes).
+     * at true effective DPI resolution (300 -> 1011px, 600 -> 2022px, 900 -> ~2190px, 1200 -> ~2430px max).
      */
     fun sliceCardFromPdfVector(
         unlockedFile: File,
@@ -528,9 +786,9 @@ object PdfCardSlicerEngine {
                     val cropWpt = (maxX - minX).coerceAtLeast(1f)
                     val cropHpt = (maxY - minY).coerceAtLeast(1f)
 
-                    // True CR-80 width = 85.6mm (3.37 in) -> target pixels at requested DPI (capped safely at 2400px)
-                    val maxSide = 2400f
-                    val desiredW = (3.37f * dpi).coerceAtMost(maxSide)
+                    val effDpi = effectiveCardDpi(dpi)
+                    val maxSide = 2450f
+                    val desiredW = (3.37f * effDpi).coerceAtMost(maxSide)
                     val desiredH = desiredW * (cropHpt / cropWpt)
                     val outW: Int
                     val outH: Int
@@ -562,22 +820,23 @@ object PdfCardSlicerEngine {
         }
     }
 
-    /** Ensure cropped card bitmap is sharp at the requested DPI (up to safe card ceiling). */
+    /** Ensure cropped card bitmap is sharp at the requested effective DPI (300/600/650/721 max). */
     fun prepareCardForDpi(warped: Bitmap, dpi: Int, largeFill: Boolean): Bitmap {
         val targetInW = if (largeFill) 3.85f else 3.37f // 85.6mm = 3.37in
         val targetInH = if (largeFill) 2.43f else 2.126f // 54mm = 2.126in
-        val maxSide = 2400f
-        val tw = (targetInW * dpi).coerceAtMost(maxSide).roundToInt().coerceAtLeast(100)
-        val th = (targetInH * dpi).coerceAtMost(maxSide).roundToInt().coerceAtLeast(100)
+        val effDpi = effectiveCardDpi(dpi)
+        val maxSide = if (largeFill) 2600f else 2450f
+        val tw = (targetInW * effDpi).coerceAtMost(maxSide).roundToInt().coerceAtLeast(100)
+        val th = (targetInH * effDpi).coerceAtMost(maxSide).roundToInt().coerceAtLeast(100)
         if (warped.width >= tw && warped.height >= th) return warped
         return Bitmap.createScaledBitmap(warped, tw, th, true)
     }
 
-    /** Calculate clean pixel readout for the selected DPI chip on card print sheet. */
-    fun sheetPixelLabel(dpi: Int): String = when (dpi) {
-        300 -> "2480×3508 px"
-        600 -> "4960×7016 px"
-        900 -> "7440×10524 px"
-        else -> "9920×14032 px"
+    /** Honest pixel readout for the selected DPI chip on card print sheet. */
+    fun sheetPixelLabel(dpi: Int): String = when {
+        dpi <= 300 -> "2480×3508 px"
+        dpi <= 600 -> "4960×7016 px"
+        dpi <= 900 -> "5373×7601 px • 650 eff."
+        else -> "5952×8419 px • 721 max"
     }
 }

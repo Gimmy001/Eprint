@@ -14,11 +14,19 @@ const val A4W = 2480
 const val A4H = 3508
 private const val EXACT_CARD_W = 1011f // 85.6 mm at 300 DPI
 private const val EXACT_CARD_H = 638f  // 54 mm at 300 DPI
+private const val CR80_CORNER_RADIUS_300DPI = 37.6f // ISO/IEC 7810 ID-1 standard 3.18 mm at 300 DPI
 
 /** One renderer for preview, JPG, PDF and print, so all four match. */
-fun drawSheet(cv: Canvas, cards: List<Bitmap?>, copies: Int, cut: Boolean, largeFill: Boolean = false) {
+fun drawSheet(
+    cv: Canvas,
+    cards: List<Bitmap?>,
+    copies: Int,
+    cut: Boolean,
+    largeFill: Boolean = false,
+    roundCorners: Boolean = false
+) {
     val image = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-    val line = Paint().apply {
+    val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.GRAY
         pathEffect = DashPathEffect(floatArrayOf(18f, 12f), 0f)
     }
@@ -49,25 +57,43 @@ fun drawSheet(cv: Canvas, cards: List<Bitmap?>, copies: Int, cut: Boolean, large
         gapY = 88f
     }
 
+    val cornerR = if (roundCorners) CR80_CORNER_RADIUS_300DPI * (cardW / EXACT_CARD_W) else 0f
+
     repeat(copies) { row ->
         val y = startY + row * (cardH + gapY)
         cards.forEachIndexed { col, b ->
             if (b != null) {
                 val x = startX + col * (cardW + gapX)
                 val r = RectF(x, y, x + cardW, y + cardH)
-                cv.drawBitmap(b, null, r, image)
-                if (cut) cv.drawRect(r, line)
+                if (roundCorners && cornerR > 0f) {
+                    val clip = Path().apply { addRoundRect(r, cornerR, cornerR, Path.Direction.CW) }
+                    cv.save()
+                    cv.clipPath(clip)
+                    cv.drawBitmap(b, null, r, image)
+                    cv.restore()
+                    if (cut) cv.drawRoundRect(r, cornerR, cornerR, line)
+                } else {
+                    cv.drawBitmap(b, null, r, image)
+                    if (cut) cv.drawRect(r, line)
+                }
             }
         }
     }
 }
 
-fun writePdf(out: OutputStream, cards: List<Bitmap?>, copies: Int, cut: Boolean, largeFill: Boolean = false) {
+fun writePdf(
+    out: OutputStream,
+    cards: List<Bitmap?>,
+    copies: Int,
+    cut: Boolean,
+    largeFill: Boolean = false,
+    roundCorners: Boolean = false
+) {
     val doc = PdfDocument()
     try {
         val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
         page.canvas.scale(595f / A4W, 842f / A4H)
-        drawSheet(page.canvas, cards, copies, cut, largeFill)
+        drawSheet(page.canvas, cards, copies, cut, largeFill, roundCorners)
         doc.finishPage(page)
         doc.writeTo(out)
     } finally { doc.close() }
@@ -100,17 +126,26 @@ private fun injectSheetJpegDpi(jpeg: ByteArray, dpi: Int): ByteArray {
     return jpeg
 }
 
-fun writeJpg(out: OutputStream, cards: List<Bitmap?>, copies: Int, cut: Boolean, largeFill: Boolean = false, dpi: Int = 300) {
-    val tryDpis = listOf(dpi, 600, 450, 300).distinct().filter { it <= dpi }
+fun writeJpg(
+    out: OutputStream,
+    cards: List<Bitmap?>,
+    copies: Int,
+    cut: Boolean,
+    largeFill: Boolean = false,
+    dpi: Int = 300,
+    roundCorners: Boolean = false
+) {
+    val effDpi = PdfCardSlicerEngine.effectiveCardDpi(dpi)
+    val tryDpis = listOf(effDpi, 650, 600, 300).distinct().filter { it <= effDpi }
     for (d in tryDpis) {
         val cw = ((A4W / 300f) * d).toInt().coerceAtLeast(100)
         val ch = ((A4H / 300f) * d).toInt().coerceAtLeast(100)
-        if (cw.toLong() * ch.toLong() > 40_000_000L && d > 300) continue
+        if (cw.toLong() * ch.toLong() > 52_000_000L && d > 600) continue
         try {
             val b = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
             val cv = Canvas(b)
             cv.scale(cw.toFloat() / A4W, ch.toFloat() / A4H)
-            drawSheet(cv, cards, copies, cut, largeFill)
+            drawSheet(cv, cards, copies, cut, largeFill, roundCorners)
             val baos = java.io.ByteArrayOutputStream()
             b.compress(Bitmap.CompressFormat.JPEG, 96, baos)
             b.recycle()
@@ -121,7 +156,7 @@ fun writeJpg(out: OutputStream, cards: List<Bitmap?>, copies: Int, cut: Boolean,
         }
     }
     val b = Bitmap.createBitmap(A4W, A4H, Bitmap.Config.ARGB_8888)
-    drawSheet(Canvas(b), cards, copies, cut, largeFill)
+    drawSheet(Canvas(b), cards, copies, cut, largeFill, roundCorners)
     val baos = java.io.ByteArrayOutputStream()
     b.compress(Bitmap.CompressFormat.JPEG, 95, baos)
     b.recycle()
