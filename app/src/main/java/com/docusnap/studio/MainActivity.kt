@@ -26,6 +26,7 @@ import com.docusnap.studio.scan.rememberScanner
 import com.docusnap.studio.ui.BgRemoverScreen
 import com.docusnap.studio.ui.CropScreen
 import com.docusnap.studio.ui.HomeScreen
+import com.docusnap.studio.ui.KbResizerScreen
 import com.docusnap.studio.ui.PassportPhotoScreen
 import com.docusnap.studio.ui.PdfCardSlicerScreen
 import com.docusnap.studio.ui.RedactScreen
@@ -158,6 +159,9 @@ private fun App(
         }
         activeTool == "pdf_redact" -> {
             RedactScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "kb_resizer" -> {
+            KbResizerScreen(onBack = { activeTool = "home" })
         }
         else -> {
             HomeScreen(

@@ -54,7 +54,7 @@ private val eprintTools = listOf(
     // Photo & Form Studio
     EprintTool("bg_eraser", "Pro BG Eraser", "AI • Magic • Manual cutout", "Photo & Form Studio", Icons.Default.AutoAwesome, Color(0xFFFF6B35), isLive = true),
     EprintTool("passport_photo", "Passport Photo + BG", "6/row A4 & 5/row 4×6 grid", "Photo & Form Studio", Icons.Default.Face, Color(0xFFE11D48), isLive = true),
-    EprintTool("kb_resizer", "Exact KB Resizer", "20 / 50 / 100 KB crisp output", "Photo & Form Studio", Icons.Default.PhotoSizeSelectLarge, Color(0xFF06B6D4)),
+    EprintTool("kb_resizer", "Photo Resizer & Compress", "MB to KB • HD sharp quality", "Photo & Form Studio", Icons.Default.PhotoSizeSelectLarge, Color(0xFF06B6D4), isLive = true),
     EprintTool("photo_sign", "Photo + Sign Joiner", "Sarkari exam form strip", "Photo & Form Studio", Icons.Default.ViewAgenda, Color(0xFF10B981)),
     EprintTool("photo_dop", "Photo + Name & DOP", "Add name & date strip", "Photo & Form Studio", Icons.Default.PersonPin, Color(0xFFEC4899)),
     EprintTool("crop_rotate", "Free Crop & Rotate", "Pinch zoom, flip & ratios", "Photo & Form Studio", Icons.Default.CropRotate, Color(0xFF0EA5E9)),
@@ -111,6 +111,7 @@ fun HomeScreen(
                 ),
                 selectedIndex = bottomTab,
                 isDark = isDark,
+                style = EprintBarStyle.GLASS_DOCK,
                 onSelect = { bottomTab = it }
             )
         }
@@ -338,98 +339,233 @@ private fun ToolCardRow(
     }
 }
 
+internal enum class EprintBarStyle {
+    GLASS_DOCK,  // Reference #04: Floating frosted glass dock with glowing active chip (Home Screen)
+    PILL_ACCENT  // Reference #02: Sleek floating bar with compact teal pill behind active icon only (Tool Windows)
+}
+
 /**
- * Shared glossy, buttery-smooth Teal active-pill bottom bar used across HomeScreen & StudioScreen.
- * Active tab fills smoothly with rich Eprint teal + glowing top sheen; inactive tabs stay clean white/crisp.
+ * Shared buttery-smooth bottom navigation bar matching user's exact selected designs:
+ * - GLASS_DOCK (#04): Home | My Files | Info
+ * - PILL_ACCENT (#02): Upload | Sheet | Layout (and all editing tool windows)
  */
 @Composable
 internal fun EprintBottomBar(
     items: List<Pair<String, ImageVector>>,
     selectedIndex: Int,
     isDark: Boolean,
+    style: EprintBarStyle = EprintBarStyle.GLASS_DOCK,
     onSelect: (Int) -> Unit
 ) {
-    val barBg = if (isDark) Color(0xFF0A1922) else Color.White
-    val topLine = if (isDark) Color(0xFF1F4454) else Color(0xFFD5E4E8)
-    Surface(
-        color = barBg,
-        tonalElevation = 0.dp,
-        shadowElevation = if (isDark) 0.dp else 6.dp
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
-            HorizontalDivider(thickness = 1.dp, color = topLine)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items.forEachIndexed { idx, (label, icon) ->
-                    val active = idx == selectedIndex
-                    val pillColor by animateColorAsState(
-                        targetValue = if (active) Color(0xFF0F766E) else Color.Transparent,
-                        animationSpec = tween(150),
-                        label = "barPillColor"
+        when (style) {
+            EprintBarStyle.GLASS_DOCK -> {
+                // #04 Glassmorphism Floating Dock
+                val dockBg = if (isDark) {
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xD6263A43),
+                            Color(0xB8324B54),
+                            Color(0xCC1E3139)
+                        )
                     )
-                    val borderColor by animateColorAsState(
-                        targetValue = if (active) Color(0xFF2DD4BF).copy(alpha = 0.85f) else Color.Transparent,
-                        animationSpec = tween(150),
-                        label = "barPillBorder"
+                } else {
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xEBF1F8F9),
+                            Color(0xF5FFFFFF),
+                            Color(0xEBE8F4F5)
+                        )
                     )
-                    val contentColor by animateColorAsState(
-                        targetValue = when {
-                            active -> Color.White
-                            isDark -> Color.White.copy(alpha = 0.86f)
-                            else -> Color(0xFF334155)
-                        },
-                        animationSpec = tween(150),
-                        label = "barItemTint"
+                }
+                val dockBorder = if (isDark) {
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.42f),
+                            Color(0xFF5EEAD4).copy(alpha = 0.25f)
+                        )
                     )
-                    Surface(
-                        shape = RoundedCornerShape(13.dp),
-                        color = pillColor,
-                        border = if (active) BorderStroke(1.dp, borderColor) else null,
+                } else {
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF0F766E).copy(alpha = 0.26f),
+                            Color(0xFF0F766E).copy(alpha = 0.14f)
+                        )
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Transparent,
+                    shadowElevation = if (isDark) 8.dp else 6.dp,
+                    border = BorderStroke(1.dp, dockBorder),
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                ) {
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(13.dp))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onSelect(idx) }
+                            .fillMaxSize()
+                            .background(dockBg, RoundedCornerShape(18.dp))
                     ) {
+                        // Subtle top diagonal frosted glass reflection
                         Box(
                             modifier = Modifier
+                                .fillMaxWidth()
+                                .height(26.dp)
                                 .background(
-                                    if (active) {
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Color(0xFF14B8A6).copy(alpha = 0.28f),
-                                                Color.Transparent
-                                            )
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = if (isDark) 0.16f else 0.45f),
+                                            Color.Transparent
                                         )
-                                    } else {
-                                        Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-                                    }
+                                    )
                                 )
-                                .padding(vertical = 6.dp, horizontal = 8.dp),
-                            contentAlignment = Alignment.Center
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = label,
-                                    tint = contentColor,
-                                    modifier = Modifier.size(20.dp)
+                            items.forEachIndexed { idx, (label, icon) ->
+                                val active = idx == selectedIndex
+                                val contentCol by animateColorAsState(
+                                    targetValue = when {
+                                        active -> Color.White
+                                        isDark -> Color(0xFFD8E6E9)
+                                        else -> Color(0xFF334155)
+                                    },
+                                    animationSpec = tween(140),
+                                    label = "glassCol"
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { onSelect(idx) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (active) {
+                                        // Glowing translucent frosted glass active chip (#04)
+                                        Surface(
+                                            shape = RoundedCornerShape(13.dp),
+                                            color = Color.Transparent,
+                                            shadowElevation = 6.dp,
+                                            border = BorderStroke(
+                                                1.1.dp,
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        Color.White.copy(alpha = 0.85f),
+                                                        Color(0xFF2DD4BF).copy(alpha = 0.85f)
+                                                    )
+                                                )
+                                            ),
+                                            modifier = Modifier.size(width = 62.dp, height = 46.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        Brush.verticalGradient(
+                                                            listOf(
+                                                                Color.White.copy(alpha = 0.34f),
+                                                                Color(0xFF0F766E).copy(alpha = 0.72f),
+                                                                Color(0xFF14B8A6).copy(alpha = 0.88f)
+                                                            )
+                                                        )
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                                ) {
+                                                    Icon(icon, label, tint = Color.White, modifier = Modifier.size(20.dp))
+                                                    Text(label, color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Icon(icon, label, tint = contentCol, modifier = Modifier.size(20.dp))
+                                            Text(label, color = contentCol, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            EprintBarStyle.PILL_ACCENT -> {
+                // #02 Material 3 Pill Accent (compact teal capsule ONLY behind active icon + teal label!)
+                val barBg = if (isDark) Color(0xFF0F212B) else Color.White
+                val barBorder = if (isDark) Color(0xFF284857) else Color(0xFFD5E4E8)
+                val activeTeal = if (isDark) Color(0xFF2DD4BF) else Color(0xFF0F766E)
+                val activeCapsule = if (isDark) Color(0xFF134E4A).copy(alpha = 0.78f) else Color(0xFFCCFBF1)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = barBg,
+                    shadowElevation = if (isDark) 4.dp else 5.dp,
+                    border = BorderStroke(1.dp, barBorder),
+                    modifier = Modifier.fillMaxWidth().height(54.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        items.forEachIndexed { idx, (label, icon) ->
+                            val active = idx == selectedIndex
+                            val tintCol by animateColorAsState(
+                                targetValue = when {
+                                    active -> activeTeal
+                                    isDark -> Color(0xFFD1DDE3)
+                                    else -> Color(0xFF475569)
+                                },
+                                animationSpec = tween(140),
+                                label = "pillTint"
+                            )
+                            val pillBg by animateColorAsState(
+                                targetValue = if (active) activeCapsule else Color.Transparent,
+                                animationSpec = tween(140),
+                                label = "pillCapBg"
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { onSelect(idx) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 48.dp, height = 26.dp)
+                                        .background(pillBg, RoundedCornerShape(999.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(icon, label, tint = tintCol, modifier = Modifier.size(18.dp))
+                                }
+                                Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = label,
-                                    color = contentColor,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    color = tintCol,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1
                                 )
                             }

@@ -90,6 +90,7 @@ fun StudioScreen(
             ),
             selectedIndex = tab,
             isDark = colors.background.luminance() < 0.5f,
+            style = EprintBarStyle.PILL_ACCENT,
             onSelect = { tab = it; full = false }
         )
     }) { pad ->
