@@ -28,6 +28,7 @@ import com.docusnap.studio.ui.CropScreen
 import com.docusnap.studio.ui.HomeScreen
 import com.docusnap.studio.ui.PassportPhotoScreen
 import com.docusnap.studio.ui.PdfCardSlicerScreen
+import com.docusnap.studio.ui.RedactScreen
 import com.docusnap.studio.ui.StudioScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -154,6 +155,9 @@ private fun App(
         }
         activeTool == "evoter_slicer" -> {
             PdfCardSlicerScreen(SlicerCardType.VOTER, onBack = { activeTool = "home" })
+        }
+        activeTool == "pdf_redact" -> {
+            RedactScreen(onBack = { activeTool = "home" })
         }
         else -> {
             HomeScreen(

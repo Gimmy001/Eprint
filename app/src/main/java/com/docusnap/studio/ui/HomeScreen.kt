@@ -66,7 +66,7 @@ private val eprintTools = listOf(
     EprintTool("pdf_merge", "Merge PDFs", "Combine & reorder PDFs", "PDF Suite", Icons.Default.CallMerge, Color(0xFFEA580C)),
     EprintTool("pdf_split", "Split / Extract", "Save selected pages", "PDF Suite", Icons.Default.CallSplit, Color(0xFFF97316)),
     EprintTool("pdf_sign", "Sign PDF", "Pad, resize, rotate & place", "PDF Suite", Icons.Default.Draw, Color(0xFF2563EB)),
-    EprintTool("pdf_redact", "Redact / Mask PDF", "Hide Aadhaar & private info", "PDF Suite", Icons.Default.Security, Color(0xFF334155)),
+    EprintTool("pdf_redact", "Redact / Mask PDF", "Auto & manual blur/pixelate/white", "PDF Suite", Icons.Default.Security, Color(0xFF334155), isLive = true),
     EprintTool("pdf_rotate", "Rotate & Reorder", "Turn, sort or drop pages", "PDF Suite", Icons.Default.RotateRight, Color(0xFFB45309)),
     EprintTool("pdf_watermark", "Page No. & Watermark", "Number pages & text mark", "PDF Suite", Icons.Default.TextFields, Color(0xFF6366F1)),
     EprintTool("pdf_reader", "Fast PDF Reader", "Open, zoom & read PDFs", "PDF Suite", Icons.Default.MenuBook, Color(0xFF0F766E))
