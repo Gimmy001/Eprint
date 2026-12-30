@@ -272,10 +272,10 @@ fun BgRemoverScreen(onBack: () -> Unit) {
         val bgCol = selectedBackdrop.androidColor
         scope.launch(Dispatchers.IO) {
             try {
-                val msg = BgRemoverEngine.saveCutoutToGallery(ctx, bmp, bgCol)
+                BgRemoverEngine.saveCutoutToGallery(ctx, bmp, bgCol)
                 withContext(Dispatchers.Main) {
                     isProcessing = false
-                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                    EprintNotifier.notifyImageSaved()
                 }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {

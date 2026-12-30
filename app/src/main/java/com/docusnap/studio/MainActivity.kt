@@ -14,10 +14,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.docusnap.studio.core.SlicerCardType
@@ -25,10 +28,13 @@ import com.docusnap.studio.core.loadBitmap
 import com.docusnap.studio.scan.rememberScanner
 import com.docusnap.studio.ui.BgRemoverScreen
 import com.docusnap.studio.ui.CropScreen
+import com.docusnap.studio.ui.EprintGlassBannerHost
 import com.docusnap.studio.ui.HomeScreen
 import com.docusnap.studio.ui.KbResizerScreen
 import com.docusnap.studio.ui.PassportPhotoScreen
 import com.docusnap.studio.ui.PdfCardSlicerScreen
+import com.docusnap.studio.ui.PhotoDopScreen
+import com.docusnap.studio.ui.PhotoSignScreen
 import com.docusnap.studio.ui.RedactScreen
 import com.docusnap.studio.ui.StudioScreen
 import kotlinx.coroutines.Dispatchers
@@ -67,13 +73,16 @@ class MainActivity : ComponentActivity() {
                 )
             }
             MaterialTheme(colors) {
-                App(
-                    isDark = isDark,
-                    onToggleTheme = {
-                        isDark = !isDark
-                        prefs.edit().putBoolean("dark_mode", isDark).apply()
-                    }
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    App(
+                        isDark = isDark,
+                        onToggleTheme = {
+                            isDark = !isDark
+                            prefs.edit().putBoolean("dark_mode", isDark).apply()
+                        }
+                    )
+                    EprintGlassBannerHost()
+                }
             }
         }
     }
@@ -162,6 +171,12 @@ private fun App(
         }
         activeTool == "kb_resizer" -> {
             KbResizerScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "photo_sign" -> {
+            PhotoSignScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "photo_dop" -> {
+            PhotoDopScreen(onBack = { activeTool = "home" })
         }
         else -> {
             HomeScreen(

@@ -522,7 +522,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                 )
                 withContext(Dispatchers.Main) {
                     isProcessing = false
-                    Toast.makeText(ctx, res.message, Toast.LENGTH_LONG).show()
+                    EprintNotifier.notifyImageSaved()
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -545,7 +545,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                 )
                 withContext(Dispatchers.Main) {
                     isProcessing = false
-                    Toast.makeText(ctx, res.message, Toast.LENGTH_LONG).show()
+                    EprintNotifier.notifyPdfSaved()
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {

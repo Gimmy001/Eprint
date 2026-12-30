@@ -149,10 +149,10 @@ fun KbResizerScreen(onBack: () -> Unit) {
         busyText = "Saving to Gallery..."
         scope.launch(Dispatchers.IO) {
             try {
-                val msg = KbResizerEngine.saveCompressedImage(ctx, res)
+                KbResizerEngine.saveCompressedImage(ctx, res)
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                    EprintNotifier.notifyImageSaved()
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -460,14 +460,17 @@ fun KbResizerScreen(onBack: () -> Unit) {
                         Surface(
                             onClick = { showKbDialog = true },
                             shape = RoundedCornerShape(9.dp),
-                            color = if (isCustomKb) Color(0xFF2DD4BF) else Color(0xFF1A3A4A),
-                            border = BorderStroke(1.2.dp, if (isCustomKb) Color(0xFF99F6E4) else Color(0xFF2DD4BF).copy(alpha = 0.7f)),
+                            color = if (isCustomKb) Color(0xFF2DD4BF) else Color(0xFF152A35),
+                            border = BorderStroke(
+                                if (isCustomKb) 1.5.dp else 1.dp,
+                                if (isCustomKb) Color(0xFF99F6E4) else Color(0xFF284656)
+                            ),
                             modifier = Modifier.weight(1.1f)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 7.dp)) {
                                 Text(
                                     if (isCustomKb) "${targetKb}KB ✎" else "Custom",
-                                    color = if (isCustomKb) Color(0xFF042F2E) else Color(0xFF2DD4BF),
+                                    color = if (isCustomKb) Color(0xFF042F2E) else Color(0xFFCBD5E1),
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1
@@ -493,7 +496,12 @@ fun KbResizerScreen(onBack: () -> Unit) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Default.HighQuality, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                Icon(
+                                    imageVector = if (prioritizeSharp) Icons.Default.HighQuality else Icons.Default.AspectRatio,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
                                 Text(
                                     if (prioritizeSharp) "HD Sharp" else "Max Size",
                                     color = Color.White,

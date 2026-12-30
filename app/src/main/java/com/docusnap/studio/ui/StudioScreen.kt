@@ -65,19 +65,21 @@ fun StudioScreen(
         val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill; val selDpi = dpi; val rounded = roundCorners
         busy = true
         scope.launch {
-            val message = try {
+            val savedOk = try {
                 withContext(Dispatchers.IO) {
                     save(ctx, pdf) {
                         if (pdf) writePdf(it, snapshot, n, lines, fill, rounded)
                         else writeJpg(it, snapshot, n, lines, fill, selDpi, rounded)
                     }
                 }
-                val eff = PdfCardSlicerEngine.effectiveCardDpi(selDpi)
-                val dpiTag = if (eff == selDpi) "$selDpi DPI" else "$selDpi ($eff eff. DPI)"
-                if (pdf) "Saved $dpiTag PDF to Download/Eprint" else "Saved $dpiTag JPG to Pictures/Eprint"
-            } catch (e: Exception) { "Could not save. Check free storage and try again." }
+                true
+            } catch (e: Exception) { false }
             busy = false
-            Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
+            if (savedOk) {
+                EprintNotifier.notifySaved(isPdf = pdf)
+            } else {
+                Toast.makeText(ctx, "Could not save. Check free storage and try again.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 

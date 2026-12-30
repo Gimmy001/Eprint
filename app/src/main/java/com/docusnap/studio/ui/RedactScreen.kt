@@ -250,11 +250,7 @@ fun RedactScreen(onBack: () -> Unit) {
                 finalBmp.recycle()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(
-                        ctx,
-                        if (asPdf) "Saved safe PDF to Download/Eprint" else "Saved safe JPG to Pictures/Eprint",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    EprintNotifier.notifySaved(isPdf = asPdf)
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
