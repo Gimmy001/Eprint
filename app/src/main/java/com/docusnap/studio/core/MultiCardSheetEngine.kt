@@ -18,6 +18,7 @@ import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
 const val MAX_MULTI_DOCS = 4
+const val MAX_MULTI_SHEETS = 5
 
 data class MultiDocRow(
     val id: Long,
@@ -291,6 +292,161 @@ object MultiCardSheetEngine {
                         page.canvas.scale(595f / A4W, 842f / A4H)
                         drawSheet(page.canvas, rows, cutLines, roundCorners, largeFill)
                         doc.finishPage(page)
+                        FileOutputStream(dest.fileDescriptor).use { doc.writeTo(it) }
+                    } finally {
+                        doc.close()
+                    }
+                    cb.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                } catch (e: Exception) {
+                    cb.onWriteFailed(e.message)
+                }
+            }
+        }, attr)
+    }
+
+    /** Export every non-empty A4 sheet as its own crisp JPG in Pictures/Eprint. */
+    fun saveMultiPageJpg(
+        ctx: Context,
+        pages: List<List<MultiDocRow>>,
+        cutLines: Boolean,
+        roundCorners: Boolean,
+        largeFill: Boolean,
+        requestedDpi: Int
+    ) {
+        val nonEmpty = pages.filter { it.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return
+        if (nonEmpty.size == 1) {
+            saveJpg(ctx, nonEmpty.first(), cutLines, roundCorners, largeFill, requestedDpi)
+            return
+        }
+
+        val effDpi = PdfCardSlicerEngine.effectiveCardDpi(requestedDpi)
+        val scale = (effDpi / 300f).coerceIn(1f, 2f)
+        val outW = (A4W * scale).roundToInt()
+        val outH = (A4H * scale).roundToInt()
+        val ts = System.currentTimeMillis()
+        val resolver = ctx.contentResolver
+
+        nonEmpty.forEachIndexed { idx, sheetRows ->
+            val bmp = try {
+                Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            } catch (_: OutOfMemoryError) {
+                Bitmap.createBitmap(A4W, A4H, Bitmap.Config.ARGB_8888)
+            }
+            val cv = Canvas(bmp)
+            cv.scale(bmp.width / A4W.toFloat(), bmp.height / A4H.toFloat())
+            drawSheet(cv, sheetRows, cutLines, roundCorners, largeFill)
+
+            val baos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 95, baos)
+            bmp.recycle()
+            val tagged = injectJpegDpi(baos.toByteArray(), requestedDpi)
+
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "Multi_Card_A4_P${idx + 1}_${requestedDpi}dpi_${ts}.jpg")
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Eprint")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Could not create image")
+            try {
+                resolver.openOutputStream(uri)?.use { it.write(tagged) } ?: error("Could not open stream")
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+        }
+    }
+
+    /** Export all non-empty A4 sheets into ONE single multi-page PDF in Download/Eprint. */
+    fun saveMultiPagePdf(
+        ctx: Context,
+        pages: List<List<MultiDocRow>>,
+        cutLines: Boolean,
+        roundCorners: Boolean,
+        largeFill: Boolean
+    ) {
+        val nonEmpty = pages.filter { it.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return
+        val nameTag = if (nonEmpty.size == 1) "Multi_Card_A4" else "Multi_Card_A4_${nonEmpty.size}pages"
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "${nameTag}_${System.currentTimeMillis()}.pdf")
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Eprint")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = ctx.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Could not create PDF")
+        try {
+            resolver.openOutputStream(uri)?.use { out ->
+                val doc = PdfDocument()
+                try {
+                    nonEmpty.forEachIndexed { idx, sheetRows ->
+                        val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, idx + 1).create())
+                        page.canvas.scale(595f / A4W, 842f / A4H)
+                        drawSheet(page.canvas, sheetRows, cutLines, roundCorners, largeFill)
+                        doc.finishPage(page)
+                    }
+                    doc.writeTo(out)
+                } finally {
+                    doc.close()
+                }
+            } ?: error("Could not open stream")
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+    }
+
+    /** Send ALL non-empty A4 sheets together as one multi-page print job. */
+    fun printMultiPageSheet(
+        ctx: Context,
+        pages: List<List<MultiDocRow>>,
+        cutLines: Boolean,
+        roundCorners: Boolean,
+        largeFill: Boolean
+    ) {
+        val nonEmpty = pages.filter { it.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return
+        val pm = ctx.getSystemService(Context.PRINT_SERVICE) as PrintManager
+        val attr = PrintAttributes.Builder()
+            .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+            .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+            .build()
+        pm.print("Multi_Card_A4", object : PrintDocumentAdapter() {
+            override fun onLayout(
+                old: PrintAttributes?,
+                new: PrintAttributes,
+                sig: CancellationSignal,
+                cb: LayoutResultCallback,
+                extras: Bundle?
+            ) {
+                cb.onLayoutFinished(
+                    PrintDocumentInfo.Builder("Multi_Card_A4.pdf")
+                        .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                        .setPageCount(nonEmpty.size)
+                        .build(),
+                    true
+                )
+            }
+
+            override fun onWrite(
+                pageRanges: Array<PageRange>,
+                dest: ParcelFileDescriptor,
+                sig: CancellationSignal,
+                cb: WriteResultCallback
+            ) {
+                try {
+                    val doc = PdfDocument()
+                    try {
+                        nonEmpty.forEachIndexed { idx, sheetRows ->
+                            val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, idx + 1).create())
+                            page.canvas.scale(595f / A4W, 842f / A4H)
+                            drawSheet(page.canvas, sheetRows, cutLines, roundCorners, largeFill)
+                            doc.finishPage(page)
+                        }
                         FileOutputStream(dest.fileDescriptor).use { doc.writeTo(it) }
                     } finally {
                         doc.close()

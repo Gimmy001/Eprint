@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -60,7 +61,11 @@ fun MultiCardScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val rows = remember { mutableStateListOf<MultiDocRow>() }
+    // Up to 5 completely isolated A4 sheets (Page 1..5); Page 1 can never be deleted!
+    val sheets = remember { mutableStateListOf<SnapshotStateList<MultiDocRow>>(mutableStateListOf()) }
+    var activeSheetIdx by remember { mutableIntStateOf(0) }
+    val safeSheetIdx = activeSheetIdx.coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
+    val rows: SnapshotStateList<MultiDocRow> = sheets[safeSheetIdx]
     var nextId by remember { mutableLongStateOf(1L) }
     var selectedDocId by remember { mutableStateOf<Long?>(null) }
 
@@ -226,22 +231,53 @@ fun MultiCardScreen(onBack: () -> Unit) {
         }
     }
 
+    fun switchSheet(index: Int) {
+        val clamped = index.coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
+        activeSheetIdx = clamped
+        selectedDocId = sheets[clamped].firstOrNull()?.id
+        zoom = 1f
+        pan = Offset.Zero
+        snapGuideX = null
+        snapGuideY = null
+        isDraggingDoc = false
+    }
+
+    fun addSheet() {
+        if (sheets.size >= MAX_MULTI_SHEETS) {
+            Toast.makeText(ctx, "Max $MAX_MULTI_SHEETS sheets allowed.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        sheets.add(mutableStateListOf())
+        switchSheet(sheets.lastIndex)
+    }
+
+    fun deleteSheet(index: Int) {
+        // Page 1 (index 0) is strictly protected and can never be deleted!
+        if (index <= 0 || index >= sheets.size) return
+        sheets.removeAt(index)
+        val fallback = (index - 1).coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
+        switchSheet(fallback)
+    }
+
     // Re-align helper when toggling Large Fill vs Exact CR-80
     fun toggleLargeFill() {
         largeFill = !largeFill
-        val aligned = MultiCardSheetEngine.autoAlignRows(rows.toList(), largeFill)
-        rows.clear()
-        rows.addAll(aligned)
+        sheets.forEach { sheet ->
+            val aligned = MultiCardSheetEngine.autoAlignRows(sheet.toList(), largeFill)
+            sheet.clear()
+            sheet.addAll(aligned)
+        }
     }
 
     fun exportJpg() {
-        if (rows.isEmpty()) return
-        val snap = rows.toList()
+        val allPages = sheets.map { it.toList() }
+        val nonEmptyCount = allPages.count { it.isNotEmpty() }
+        if (nonEmptyCount == 0) return
         isBusy = true
-        busyLabel = "Saving ${dpi} DPI JPG..."
+        busyLabel = if (nonEmptyCount > 1) "Saving $nonEmptyCount pages (${dpi} DPI)..." else "Saving ${dpi} DPI JPG..."
         scope.launch(Dispatchers.IO) {
             try {
-                MultiCardSheetEngine.saveJpg(ctx, snap, cutLines, roundCorners, largeFill, dpi)
+                MultiCardSheetEngine.saveMultiPageJpg(ctx, allPages, cutLines, roundCorners, largeFill, dpi)
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintNotifier.notifyImageSaved()
@@ -256,13 +292,14 @@ fun MultiCardScreen(onBack: () -> Unit) {
     }
 
     fun exportPdf() {
-        if (rows.isEmpty()) return
-        val snap = rows.toList()
+        val allPages = sheets.map { it.toList() }
+        val nonEmptyCount = allPages.count { it.isNotEmpty() }
+        if (nonEmptyCount == 0) return
         isBusy = true
-        busyLabel = "Saving A4 PDF..."
+        busyLabel = if (nonEmptyCount > 1) "Saving $nonEmptyCount-page PDF..." else "Saving A4 PDF..."
         scope.launch(Dispatchers.IO) {
             try {
-                MultiCardSheetEngine.savePdf(ctx, snap, cutLines, roundCorners, largeFill)
+                MultiCardSheetEngine.saveMultiPagePdf(ctx, allPages, cutLines, roundCorners, largeFill)
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintNotifier.notifyPdfSaved()
@@ -277,9 +314,10 @@ fun MultiCardScreen(onBack: () -> Unit) {
     }
 
     fun printNow() {
-        if (rows.isEmpty()) return
+        val allPages = sheets.map { it.toList() }
+        if (allPages.none { it.isNotEmpty() }) return
         try {
-            MultiCardSheetEngine.printSheet(ctx, rows.toList(), cutLines, roundCorners, largeFill)
+            MultiCardSheetEngine.printMultiPageSheet(ctx, allPages, cutLines, roundCorners, largeFill)
         } catch (e: Exception) {
             Toast.makeText(ctx, "Print error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
@@ -307,6 +345,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
 
     val selectedRow = rows.firstOrNull { it.id == selectedDocId } ?: rows.firstOrNull()
     val g = remember(largeFill) { MultiCardSheetEngine.geometry(largeFill) }
+    val hasAnyDocs = sheets.any { it.isNotEmpty() }
 
     Column(
         modifier = Modifier
@@ -315,7 +354,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Top Bar
+        // Top Bar: Back | Multi-Card / Sheet | Centered "+ Add Sheet" | Align
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -331,14 +370,60 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(18.dp))
                 }
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Multi-Card Sheet", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+            Column {
                 Text(
-                    "${rows.size}/$MAX_MULTI_DOCS Docs • Drag to snap • ${if (largeFill) "Large Fill" else "CR-80 Exact"}",
+                    "Multi-Card",
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 14.sp,
+                    lineHeight = 14.sp,
+                    maxLines = 1
+                )
+                Text(
+                    "Sheet  •  ${rows.size}/$MAX_MULTI_DOCS",
                     color = Color(0xFF2DD4BF),
-                    fontSize = 10.sp
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
             }
+
+            // Centered "+ Add Sheet" pill button (max 5 A4 pages)
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                val canAddSheet = sheets.size < MAX_MULTI_SHEETS
+                Surface(
+                    onClick = { addSheet() },
+                    enabled = canAddSheet,
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (canAddSheet) Color(0xFF0F766E) else Color(0xFF1A2E38),
+                    border = BorderStroke(
+                        1.2.dp,
+                        if (canAddSheet) Color(0xFF2DD4BF) else Color(0xFF334E5C)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.NoteAdd,
+                            contentDescription = "Add Sheet",
+                            tint = if (canAddSheet) Color.White else Color(0xFF64748B),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            if (canAddSheet) "Add Sheet" else "5/5 Sheets",
+                            color = if (canAddSheet) Color.White else Color(0xFF64748B),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
             if (rows.isNotEmpty()) {
                 Surface(
                     onClick = {
@@ -352,12 +437,89 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     border = BorderStroke(1.dp, Color(0xFF2DD4BF))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(Icons.Default.AutoAwesomeMosaic, null, tint = Color(0xFF2DD4BF), modifier = Modifier.size(14.dp))
-                        Text("Align", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Align", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                Spacer(Modifier.width(56.dp))
+            }
+        }
+
+        // Compact Sheet Number Bar (1, 2, 3, 4, 5) right below "+ Add Sheet"
+        // Page 1 is strictly undeletable; pages 2..5 show a compact delete pill for the active sheet.
+        if (sheets.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0D1B23))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "Pages:",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                sheets.forEachIndexed { idx, sheetList ->
+                    val active = idx == safeSheetIdx
+                    Surface(
+                        onClick = { switchSheet(idx) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (active) Color(0xFF2DD4BF) else Color(0xFF152A35),
+                        border = BorderStroke(
+                            1.dp,
+                            if (active) Color(0xFF99F6E4)
+                            else if (sheetList.isNotEmpty()) Color(0xFF0F766E)
+                            else Color(0xFF284656)
+                        )
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "${idx + 1}",
+                                color = if (active) Color(0xFF042F2E) else Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                // Delete button ONLY appears when viewing Page 2..5 (Page 1 is strictly protected!)
+                if (safeSheetIdx > 0) {
+                    Surface(
+                        onClick = { deleteSheet(safeSheetIdx) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFFEF4444).copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.DeleteOutline,
+                                contentDescription = "Delete Page ${safeSheetIdx + 1}",
+                                tint = Color(0xFFF87171),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                "Del P${safeSheetIdx + 1}",
+                                color = Color(0xFFF87171),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -416,7 +578,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     modifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
-                        .pointerInput(rows.size, largeFill) {
+                        .pointerInput(safeSheetIdx, rows.size, largeFill) {
                             awaitEachGesture {
                                 val firstDown = awaitFirstDown(requireUnconsumed = false)
                                 val vw = size.width.toFloat()
@@ -861,7 +1023,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     Spacer(Modifier.width(2.dp))
                     Button(
                         onClick = { exportJpg() },
-                        enabled = rows.isNotEmpty() && !isBusy,
+                        enabled = hasAnyDocs && !isBusy,
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E), contentColor = Color.White),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
@@ -871,7 +1033,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     }
                     Button(
                         onClick = { exportPdf() },
-                        enabled = rows.isNotEmpty() && !isBusy,
+                        enabled = hasAnyDocs && !isBusy,
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
@@ -881,7 +1043,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     }
                     Button(
                         onClick = { printNow() },
-                        enabled = rows.isNotEmpty() && !isBusy,
+                        enabled = hasAnyDocs && !isBusy,
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7), contentColor = Color.White),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
