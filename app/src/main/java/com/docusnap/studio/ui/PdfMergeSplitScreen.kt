@@ -20,6 +20,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -36,9 +37,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -49,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.docusnap.studio.core.PdfCardSlicerEngine
 import com.docusnap.studio.core.PdfPasswordRequiredException
 import com.docusnap.studio.core.PdfWrongPasswordException
@@ -65,8 +70,15 @@ import kotlin.math.roundToInt
 
 enum class PdfCombineMode { MERGE, SPLIT }
 
-private data class PdfEntry(val id: Long, val name: String, val file: File, val pageCount: Int)
+private data class PdfEntry(
+    val id: Long,
+    val name: String,
+    val file: File,
+    val pageCount: Int,
+    val thumb: Bitmap? = null
+)
 private data class SplitPageThumb(val index: Int, val bmp: Bitmap)
+private data class MergePreviewPage(val docOrder: Int, val docName: String, val pageLabel: String, val bmp: Bitmap)
 
 private fun queryDisplayName(ctx: Context, uri: Uri, fallback: String): String {
     return try {
@@ -102,7 +114,7 @@ private fun savePdfFileToDownloads(ctx: Context, sourceFile: File, displayName: 
 private fun unlockPdfIfNeeded(ctx: Context, rawFile: File, password: String?): Pair<File, Int> {
     PDFBoxResourceLoader.init(ctx.applicationContext)
     if (!password.isNullOrEmpty()) {
-        val unlocked = File(ctx.cacheDir, "pdf_unlocked_${System.currentTimeMillis()}.pdf")
+        val unlocked = File(ctx.cacheDir, "pdf_unlocked_${System.nanoTime()}.pdf")
         try {
             PDDocument.load(rawFile, password).use { doc ->
                 val count = doc.numberOfPages
@@ -129,6 +141,63 @@ private fun unlockPdfIfNeeded(ctx: Context, rawFile: File, password: String?): P
     } finally {
         pfd.close()
     }
+}
+
+private fun renderFirstPageThumb(file: File, maxSide: Int = 220): Bitmap? {
+    return try {
+        val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        try {
+            PdfRenderer(pfd).use { r ->
+                if (r.pageCount <= 0) return null
+                r.openPage(0).use { p ->
+                    val ratio = maxSide.toFloat() / max(p.width, p.height).toFloat().coerceAtLeast(1f)
+                    val tw = (p.width * ratio).roundToInt().coerceAtLeast(48)
+                    val th = (p.height * ratio).roundToInt().coerceAtLeast(48)
+                    val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+                    AndroidCanvas(bmp).drawColor(AndroidColor.WHITE)
+                    p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bmp
+                }
+            }
+        } finally {
+            pfd.close()
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun renderMergePreviewPages(entries: List<PdfEntry>, maxTotalPages: Int = 40, maxSide: Int = 1280): List<MergePreviewPage> {
+    val out = mutableListOf<MergePreviewPage>()
+    entries.forEachIndexed { dIdx, entry ->
+        if (out.size >= maxTotalPages) return out
+        val pfd = try {
+            ParcelFileDescriptor.open(entry.file, ParcelFileDescriptor.MODE_READ_ONLY)
+        } catch (_: Exception) {
+            return@forEachIndexed
+        }
+        try {
+            PdfRenderer(pfd).use { r ->
+                for (pIdx in 0 until r.pageCount) {
+                    if (out.size >= maxTotalPages) break
+                    r.openPage(pIdx).use { p ->
+                        val ratio = maxSide.toFloat() / max(p.width, p.height).toFloat().coerceAtLeast(1f)
+                        val tw = (p.width * ratio).roundToInt().coerceAtLeast(200)
+                        val th = (p.height * ratio).roundToInt().coerceAtLeast(200)
+                        val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+                        AndroidCanvas(bmp).drawColor(AndroidColor.WHITE)
+                        p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        val lbl = if (r.pageCount > 1) "PDF #${dIdx + 1} • P${pIdx + 1}/${r.pageCount}" else "PDF #${dIdx + 1}"
+                        out.add(MergePreviewPage(dIdx + 1, entry.name, lbl, bmp))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            pfd.close()
+        }
+    }
+    return out
 }
 
 private fun renderThumbnails(file: File, maxThumbs: Int = 60): List<SplitPageThumb> {
@@ -182,6 +251,27 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
     var drawerExpanded by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
     var busyText by remember { mutableStateOf("") }
+    var showPreviewDialog by remember { mutableStateOf(false) }
+    var previewPages by remember { mutableStateOf<List<MergePreviewPage>>(emptyList()) }
+
+    fun openMergePreview() {
+        if (mergeList.isEmpty()) return
+        val snap = mergeList.toList()
+        isBusy = true
+        busyText = "Preparing preview..."
+        scope.launch(Dispatchers.IO) {
+            val pages = renderMergePreviewPages(snap)
+            withContext(Dispatchers.Main) {
+                isBusy = false
+                if (pages.isEmpty()) {
+                    EprintNotifier.notifyError("Preview unavailable")
+                } else {
+                    previewPages = pages
+                    showPreviewDialog = true
+                }
+            }
+        }
+    }
 
     fun ingestPdf(file: File, name: String, password: String?) {
         isBusy = true
@@ -190,8 +280,9 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
             try {
                 val (ready, count) = unlockPdfIfNeeded(ctx, file, password)
                 if (mode == PdfCombineMode.MERGE) {
+                    val thumb = renderFirstPageThumb(ready)
                     withContext(Dispatchers.Main) {
-                        mergeList.add(PdfEntry(nextId++, name, ready, count))
+                        mergeList.add(PdfEntry(nextId++, name, ready, count, thumb))
                         showPwDialog = false; pwInput = ""; pwError = null; lockedFile = null
                         isBusy = false
                         EprintHaptics.confirm(view)
@@ -459,11 +550,34 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                val rowThumb = entry.thumb
                                 Box(
-                                    modifier = Modifier.size(32.dp).background(Color(0xFFEA580C).copy(alpha = 0.22f), RoundedCornerShape(8.dp)),
+                                    modifier = Modifier
+                                        .size(width = 40.dp, height = 52.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(Color.White)
+                                        .border(1.2.dp, Color(0xFF2DD4BF).copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+                                        .clickable { openMergePreview() },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text("${idx + 1}", color = Color(0xFFFB923C), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                    if (rowThumb != null) {
+                                        Image(
+                                            bitmap = remember(rowThumb) { rowThumb.asImageBitmap() },
+                                            contentDescription = "PDF ${idx + 1}",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(Icons.Default.PictureAsPdf, null, tint = Color(0xFFEA580C), modifier = Modifier.size(20.dp))
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .background(Color(0xDD0F766E), RoundedCornerShape(bottomEnd = 6.dp))
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    ) {
+                                        Text("${idx + 1}", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 9.sp)
+                                    }
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(entry.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -615,6 +729,35 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                         Text(if (mode == PdfCombineMode.MERGE) "Add" else "PDF", color = Color(0xFF042F2E), fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
+                if (mode == PdfCombineMode.MERGE) {
+                    val canPreview = mergeList.isNotEmpty() && !isBusy
+                    Surface(
+                        onClick = { if (canPreview) { EprintHaptics.tick(view); openMergePreview() } },
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (canPreview) Color(0xFF1A3A4A) else Color(0xFF152A35),
+                        border = BorderStroke(1.dp, if (canPreview) Color(0xFF2DD4BF) else Color(0xFF284656)),
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Visibility,
+                                "Preview",
+                                tint = if (canPreview) Color(0xFF2DD4BF) else Color(0xFF64748B),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                "Preview",
+                                color = if (canPreview) Color(0xFF2DD4BF) else Color(0xFF64748B),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
                 Button(
                     onClick = { saveResult() },
                     enabled = canExport && !isBusy,
@@ -639,6 +782,140 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                 }
             }
         )
+    }
+
+    if (showPreviewDialog) {
+        var pvZoom by remember { mutableFloatStateOf(1f) }
+        var pvPan by remember { mutableStateOf(Offset.Zero) }
+        Dialog(
+            onDismissRequest = { showPreviewDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0A141A))
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = { showPreviewDialog = false },
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF142631),
+                        border = BorderStroke(1.dp, Color(0xFF254454))
+                    ) {
+                        Box(Modifier.padding(8.dp)) {
+                            Icon(Icons.Default.Close, "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Merge Sequence Preview", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("${previewPages.size} page(s) • Pinch to zoom (${(pvZoom * 100).roundToInt()}%)", color = Color(0xFF2DD4BF), fontSize = 10.5.sp)
+                    }
+                    if (pvZoom > 1.05f) {
+                        Surface(
+                            onClick = { pvZoom = 1f; pvPan = Offset.Zero },
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFF1A3A4A),
+                            border = BorderStroke(1.dp, Color(0xFF2DD4BF))
+                        ) {
+                            Text("Fit", color = Color(0xFF2DD4BF), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                        .background(Color(0xFF0E1B22))
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, panChange, zoomChange, _ ->
+                                val nz = (pvZoom * zoomChange).coerceIn(1f, 4f)
+                                pvZoom = nz
+                                pvPan = if (nz <= 1.02f) Offset.Zero else pvPan + panChange
+                            }
+                        }
+                ) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(
+                                scaleX = pvZoom,
+                                scaleY = pvZoom,
+                                translationX = pvPan.x,
+                                translationY = pvPan.y
+                            ),
+                        contentPadding = PaddingValues(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        itemsIndexed(previewPages) { seqIdx, pv ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF13242E),
+                                border = BorderStroke(1.dp, Color(0xFF284656))
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFF0F766E)) {
+                                            Text("Page ${seqIdx + 1} • ${pv.pageLabel}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                        }
+                                        Text(pv.docName, color = Color(0xFF94A3B8), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+                                    }
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color.White),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Image(
+                                            bitmap = remember(pv.bmp) { pv.bmp.asImageBitmap() },
+                                            contentDescription = "Preview page ${seqIdx + 1}",
+                                            contentScale = ContentScale.FillWidth,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFF0A141A)).padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showPreviewDialog = false },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFF2DD4BF)),
+                        modifier = Modifier.weight(1f).height(42.dp)
+                    ) {
+                        Text("Reorder", color = Color(0xFF2DD4BF), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                    }
+                    Button(
+                        onClick = {
+                            showPreviewDialog = false
+                            saveResult()
+                        },
+                        enabled = canExport && !isBusy,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
+                        modifier = Modifier.weight(1.4f).height(42.dp)
+                    ) {
+                        Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Merge & Download", fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp)
+                    }
+                }
+            }
+        }
     }
 
     if (showPwDialog && lockedFile != null) {

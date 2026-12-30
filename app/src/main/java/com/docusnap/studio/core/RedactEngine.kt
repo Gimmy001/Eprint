@@ -7,8 +7,13 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.pdf.PdfDocument
 import android.provider.MediaStore
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -284,7 +289,7 @@ object RedactEngine {
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Could not create image")
         try {
             resolver.openOutputStream(uri)?.use { out ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 96, out)
+                bmp.compress(Bitmap.CompressFormat.JPEG, 100, out)
             } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         } catch (e: Exception) {
@@ -293,8 +298,9 @@ object RedactEngine {
         }
     }
 
-    /** Save redacted bitmap as a clean single-page PDF to Download/Eprint. */
+    /** Save redacted bitmap as a clean lossless single-page PDF to Download/Eprint. */
     fun saveRedactedPdf(ctx: Context, bmp: Bitmap) {
+        PDFBoxResourceLoader.init(ctx.applicationContext)
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "Masked_Doc_${System.currentTimeMillis()}.pdf")
             put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
@@ -315,29 +321,22 @@ object RedactEngine {
     }
 
     private fun writeBitmapPdf(out: OutputStream, bmp: Bitmap) {
-        val doc = PdfDocument()
-        try {
+        PDDocument().use { doc ->
             val isLandscape = bmp.width > bmp.height
-            val pageW = if (isLandscape) 842 else 595
-            val pageH = if (isLandscape) 595 else 842
-            val page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, 1).create())
-            val cv = page.canvas
-            cv.drawColor(Color.WHITE)
-            val s = min(pageW.toFloat() / bmp.width, pageH.toFloat() / bmp.height)
+            val pageW = if (isLandscape) 841.89f else 595.28f
+            val pageH = if (isLandscape) 595.28f else 841.89f
+            val page = PDPage(PDRectangle(pageW, pageH))
+            doc.addPage(page)
+            val pdImg = LosslessFactory.createFromImage(doc, bmp)
+            val s = min(pageW / bmp.width.toFloat(), pageH / bmp.height.toFloat())
             val dw = bmp.width * s
             val dh = bmp.height * s
             val left = (pageW - dw) * 0.5f
-            val top = (pageH - dh) * 0.5f
-            cv.drawBitmap(
-                bmp,
-                null,
-                RectF(left, top, left + dw, top + dh),
-                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            )
-            doc.finishPage(page)
-            doc.writeTo(out)
-        } finally {
-            doc.close()
+            val bottom = (pageH - dh) * 0.5f
+            PDPageContentStream(doc, page).use { cs ->
+                cs.drawImage(pdImg, left, bottom, dw, dh)
+            }
+            doc.save(out)
         }
     }
 }

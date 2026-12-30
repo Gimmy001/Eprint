@@ -145,7 +145,7 @@ fun RedactScreen(onBack: () -> Unit) {
         busyLabel = if (password.isNullOrEmpty()) "Opening PDF..." else "Unlocking PDF..."
         scope.launch(Dispatchers.IO) {
             try {
-                val res = PdfCardSlicerEngine.openAndRenderPage(ctx, file, targetPage, password, 2600)
+                val res = PdfCardSlicerEngine.openAndRenderPage(ctx, file, targetPage, password, 3508)
                 withContext(Dispatchers.Main) {
                     applyLoadedPage(res)
                     showPasswordDialog = false
@@ -180,7 +180,7 @@ fun RedactScreen(onBack: () -> Unit) {
         busyLabel = "Loading page ${newIdx + 1}..."
         scope.launch(Dispatchers.IO) {
             try {
-                val res = PdfCardSlicerEngine.renderUnlockedPage(f, newIdx, 2600)
+                val res = PdfCardSlicerEngine.renderUnlockedPage(f, newIdx, 3508)
                 withContext(Dispatchers.Main) {
                     applyLoadedPage(res)
                     isBusy = false
@@ -276,7 +276,7 @@ fun RedactScreen(onBack: () -> Unit) {
             busyLabel = "Loading image..."
             scope.launch(Dispatchers.IO) {
                 try {
-                    val bmp = loadBitmap(ctx, uri, 2600)
+                    val bmp = loadBitmap(ctx, uri, 3508)
                     withContext(Dispatchers.Main) {
                         sourceFile = null
                         unlockedFile = null

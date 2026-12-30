@@ -7,10 +7,15 @@ import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.pdf.PdfDocument
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import android.net.Uri
 import android.provider.MediaStore
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -80,69 +85,66 @@ private enum class PdfMarginOpt(val label: String, val pt: Float) {
 private data class PdfPhotoItem(val id: Long, val uri: Uri, val bmp: Bitmap)
 
 private fun writeImagesToPdfStream(
+    ctx: Context,
     out: OutputStream,
     items: List<PdfPhotoItem>,
     pageMode: PdfPageMode,
     margin: PdfMarginOpt,
     highQuality: Boolean
 ) {
-    val doc = PdfDocument()
-    try {
-        val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        val maxRenderSide = if (highQuality) 2480 else 1600
+    PDFBoxResourceLoader.init(ctx.applicationContext)
+    PDDocument().use { doc ->
+        val maxRenderSide = if (highQuality) 4096 else 1600
 
-        items.forEachIndexed { idx, item ->
-            val src = item.bmp
-            val scaled = if (src.width > maxRenderSide || src.height > maxRenderSide) {
-                val r = maxRenderSide.toFloat() / maxOf(src.width, src.height).toFloat()
-                Bitmap.createScaledBitmap(
-                    src,
-                    (src.width * r).roundToInt().coerceAtLeast(16),
-                    (src.height * r).roundToInt().coerceAtLeast(16),
-                    true
-                )
-            } else {
-                src
+        items.forEach { item ->
+            val reloaded = try {
+                loadBitmap(ctx, item.uri, maxRenderSide)
+            } catch (_: Exception) {
+                null
             }
+            val src = reloaded ?: item.bmp
+            val isTempReload = reloaded != null
 
-            val pageW: Int
-            val pageH: Int
+            val pageW: Float
+            val pageH: Float
             when (pageMode) {
-                PdfPageMode.A4_PORTRAIT -> { pageW = 595; pageH = 842 }
-                PdfPageMode.A4_LANDSCAPE -> { pageW = 842; pageH = 595 }
+                PdfPageMode.A4_PORTRAIT -> { pageW = 595.28f; pageH = 841.89f }
+                PdfPageMode.A4_LANDSCAPE -> { pageW = 841.89f; pageH = 595.28f }
                 PdfPageMode.FIT_IMAGE -> {
-                    val longPt = 842f
-                    if (scaled.width >= scaled.height) {
-                        pageW = longPt.roundToInt()
-                        pageH = (longPt * (scaled.height.toFloat() / scaled.width)).roundToInt().coerceAtLeast(120)
+                    val longPt = 841.89f
+                    if (src.width >= src.height) {
+                        pageW = longPt
+                        pageH = (longPt * (src.height.toFloat() / src.width)).coerceAtLeast(120f)
                     } else {
-                        pageH = longPt.roundToInt()
-                        pageW = (longPt * (scaled.width.toFloat() / scaled.height)).roundToInt().coerceAtLeast(120)
+                        pageH = longPt
+                        pageW = (longPt * (src.width.toFloat() / src.height)).coerceAtLeast(120f)
                     }
                 }
             }
 
             val m = if (pageMode == PdfPageMode.FIT_IMAGE) 0f else margin.pt
-            val info = PdfDocument.PageInfo.Builder(pageW, pageH, idx + 1).create()
-            val page = doc.startPage(info)
-            val cv: AndroidCanvas = page.canvas
-            cv.drawColor(AndroidColor.WHITE)
+            val page = PDPage(PDRectangle(pageW, pageH))
+            doc.addPage(page)
+            val pdImg = if (highQuality) {
+                LosslessFactory.createFromImage(doc, src)
+            } else {
+                JPEGFactory.createFromImage(doc, src, 0.85f)
+            }
 
             val availW = (pageW - m * 2f).coerceAtLeast(20f)
             val availH = (pageH - m * 2f).coerceAtLeast(20f)
-            val fit = min(availW / scaled.width.toFloat(), availH / scaled.height.toFloat())
-            val dw = scaled.width * fit
-            val dh = scaled.height * fit
+            val fit = min(availW / src.width.toFloat(), availH / src.height.toFloat())
+            val dw = src.width * fit
+            val dh = src.height * fit
             val left = (pageW - dw) / 2f
-            val top = (pageH - dh) / 2f
-            cv.drawBitmap(scaled, null, RectF(left, top, left + dw, top + dh), imgPaint)
-            doc.finishPage(page)
+            val bottom = (pageH - dh) / 2f
+            PDPageContentStream(doc, page).use { cs ->
+                cs.drawImage(pdImg, left, bottom, dw, dh)
+            }
 
-            if (scaled !== src) scaled.recycle()
+            if (isTempReload && src !== item.bmp) src.recycle()
         }
-        doc.writeTo(out)
-    } finally {
-        doc.close()
+        doc.save(out)
     }
 }
 
@@ -164,7 +166,7 @@ private fun saveImagesPdf(
     val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Could not create PDF")
     try {
         resolver.openOutputStream(uri)?.use { out ->
-            writeImagesToPdfStream(out, items, pageMode, margin, highQuality)
+            writeImagesToPdfStream(ctx, out, items, pageMode, margin, highQuality)
         } ?: error("Could not open stream")
         resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         return uri
@@ -245,7 +247,7 @@ fun ImageToPdfScreen(onBack: () -> Unit) {
         scope.launch(Dispatchers.IO) {
             try {
                 val file = File(ctx.cacheDir, "Image_to_PDF_Share_${System.currentTimeMillis()}.pdf")
-                file.outputStream().use { writeImagesToPdfStream(it, snap, pageMode, margin, highQuality) }
+                file.outputStream().use { writeImagesToPdfStream(ctx, it, snap, pageMode, margin, highQuality) }
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
