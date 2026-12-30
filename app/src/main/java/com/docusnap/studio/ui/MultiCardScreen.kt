@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -59,6 +60,7 @@ private enum class SlotTarget { FRONT, BACK, NEW_DOC }
 @Composable
 fun MultiCardScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
 
     // Up to 5 completely isolated A4 sheets (Page 1..5); Page 1 can never be deleted!
@@ -73,6 +75,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
     var roundCorners by remember { mutableStateOf(true) }
     var largeFill by remember { mutableStateOf(false) }
     var dpi by remember { mutableIntStateOf(300) }
+    var drawerExpanded by remember { mutableStateOf(false) }
 
     var showAddDialog by remember { mutableStateOf(false) }
     var showSlotDialogFor by remember { mutableStateOf<SlotTarget?>(null) }
@@ -249,6 +252,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
         }
         sheets.add(mutableStateListOf())
         switchSheet(sheets.lastIndex)
+        EprintHaptics.confirm(view)
     }
 
     fun deleteSheet(index: Int) {
@@ -257,6 +261,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
         sheets.removeAt(index)
         val fallback = (index - 1).coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
         switchSheet(fallback)
+        EprintHaptics.tick(view)
     }
 
     // Re-align helper when toggling Large Fill vs Exact CR-80
@@ -277,10 +282,11 @@ fun MultiCardScreen(onBack: () -> Unit) {
         busyLabel = if (nonEmptyCount > 1) "Saving $nonEmptyCount pages (${dpi} DPI)..." else "Saving ${dpi} DPI JPG..."
         scope.launch(Dispatchers.IO) {
             try {
-                MultiCardSheetEngine.saveMultiPageJpg(ctx, allPages, cutLines, roundCorners, largeFill, dpi)
+                val uri = MultiCardSheetEngine.saveMultiPageJpg(ctx, allPages, cutLines, roundCorners, largeFill, dpi)
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyImageSaved()
+                    EprintHaptics.confirm(view)
+                    EprintNotifier.notifyImageSaved(savedUri = uri, mime = "image/jpeg")
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -299,15 +305,40 @@ fun MultiCardScreen(onBack: () -> Unit) {
         busyLabel = if (nonEmptyCount > 1) "Saving $nonEmptyCount-page PDF..." else "Saving A4 PDF..."
         scope.launch(Dispatchers.IO) {
             try {
-                MultiCardSheetEngine.saveMultiPagePdf(ctx, allPages, cutLines, roundCorners, largeFill)
+                val uri = MultiCardSheetEngine.saveMultiPagePdf(ctx, allPages, cutLines, roundCorners, largeFill)
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyPdfSaved()
+                    EprintHaptics.confirm(view)
+                    EprintNotifier.notifyPdfSaved(savedUri = uri)
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     Toast.makeText(ctx, "Could not save PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    fun sharePdf() {
+        val allPages = sheets.map { it.toList() }
+        if (allPages.none { it.isNotEmpty() }) return
+        isBusy = true
+        busyLabel = "Preparing PDF to share..."
+        scope.launch(Dispatchers.IO) {
+            try {
+                val file = MultiCardSheetEngine.writeMultiPagePdfToCache(ctx, allPages, cutLines, roundCorners, largeFill)
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    if (file != null) {
+                        EprintHaptics.confirm(view)
+                        EprintShareHelper.shareCacheFile(ctx, file, "application/pdf", "Share A4 PDF")
+                    }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    Toast.makeText(ctx, "Could not share PDF: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -354,7 +385,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Top Bar: Back | Multi-Card / Sheet | Centered "+ Add Sheet" | Align
+        // Clean Spacious Top Bar (Page switcher & Add Sheet live cleanly in the ^ drawer!)
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -370,60 +401,22 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(18.dp))
                 }
             }
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "Multi-Card",
+                    "Multi-Card Sheet",
                     color = Color.White,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp,
-                    lineHeight = 14.sp,
+                    fontSize = 15.sp,
                     maxLines = 1
                 )
                 Text(
-                    "Sheet  •  ${rows.size}/$MAX_MULTI_DOCS",
+                    "Page ${safeSheetIdx + 1}/${sheets.size}  •  ${rows.size}/$MAX_MULTI_DOCS Docs  •  ${if (largeFill) "Large" else "CR-80"}",
                     color = Color(0xFF2DD4BF),
                     fontSize = 10.sp,
-                    lineHeight = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
             }
-
-            // Centered "+ Add Sheet" pill button (max 5 A4 pages)
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                val canAddSheet = sheets.size < MAX_MULTI_SHEETS
-                Surface(
-                    onClick = { addSheet() },
-                    enabled = canAddSheet,
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (canAddSheet) Color(0xFF0F766E) else Color(0xFF1A2E38),
-                    border = BorderStroke(
-                        1.2.dp,
-                        if (canAddSheet) Color(0xFF2DD4BF) else Color(0xFF334E5C)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.NoteAdd,
-                            contentDescription = "Add Sheet",
-                            tint = if (canAddSheet) Color.White else Color(0xFF64748B),
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            if (canAddSheet) "Add Sheet" else "5/5 Sheets",
-                            color = if (canAddSheet) Color.White else Color(0xFF64748B),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
             if (rows.isNotEmpty()) {
                 Surface(
                     onClick = {
@@ -431,95 +424,19 @@ fun MultiCardScreen(onBack: () -> Unit) {
                         rows.clear()
                         rows.addAll(aligned)
                         snapGuideX = null; snapGuideY = null
+                        EprintHaptics.tick(view)
                     },
                     shape = RoundedCornerShape(10.dp),
                     color = Color(0xFF142631),
                     border = BorderStroke(1.dp, Color(0xFF2DD4BF))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(Icons.Default.AutoAwesomeMosaic, null, tint = Color(0xFF2DD4BF), modifier = Modifier.size(14.dp))
-                        Text("Align", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            } else {
-                Spacer(Modifier.width(56.dp))
-            }
-        }
-
-        // Compact Sheet Number Bar (1, 2, 3, 4, 5) right below "+ Add Sheet"
-        // Page 1 is strictly undeletable; pages 2..5 show a compact delete pill for the active sheet.
-        if (sheets.size > 1) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF0D1B23))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    "Pages:",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                sheets.forEachIndexed { idx, sheetList ->
-                    val active = idx == safeSheetIdx
-                    Surface(
-                        onClick = { switchSheet(idx) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (active) Color(0xFF2DD4BF) else Color(0xFF152A35),
-                        border = BorderStroke(
-                            1.dp,
-                            if (active) Color(0xFF99F6E4)
-                            else if (sheetList.isNotEmpty()) Color(0xFF0F766E)
-                            else Color(0xFF284656)
-                        )
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "${idx + 1}",
-                                color = if (active) Color(0xFF042F2E) else Color.White,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                // Delete button ONLY appears when viewing Page 2..5 (Page 1 is strictly protected!)
-                if (safeSheetIdx > 0) {
-                    Surface(
-                        onClick = { deleteSheet(safeSheetIdx) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color(0xFFEF4444).copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.55f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.DeleteOutline,
-                                contentDescription = "Delete Page ${safeSheetIdx + 1}",
-                                tint = Color(0xFFF87171),
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                "Del P${safeSheetIdx + 1}",
-                                color = Color(0xFFF87171),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        Text("Align", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -690,6 +607,9 @@ fun MultiCardScreen(onBack: () -> Unit) {
 
                                                 val (cx, cy) = MultiCardSheetEngine.clampRow(curRow, targetX, targetY, largeFill)
                                                 rows[curIdx] = curRow.copy(x = cx, y = cy)
+                                                if ((guideX != null && guideX != snapGuideX) || (guideY != null && guideY != snapGuideY)) {
+                                                    EprintHaptics.tick(view)
+                                                }
                                                 snapGuideX = guideX
                                                 snapGuideY = guideY
                                                 snapGuideColor = guideCol
@@ -841,57 +761,114 @@ fun MultiCardScreen(onBack: () -> Unit) {
         }
 
         // Bottom Controls
-        Surface(color = Color(0xFF0F202A), border = BorderStroke(1.dp, Color(0xFF1E3947))) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                // Row 1: Doc slots + "+ Add" button
+        // Sleek Collapsible Bottom Control Drawer (^ / v)
+        // Always visible: [+ Add] [JPG] [PDF] [Print] [Share]
+        // Inside ^ drawer: Sheets (1..5 + Add Sheet + safe Del), Selected Doc tools, Cut/Round/CR-80, DPI
+        EprintExpandableDrawer(
+            expanded = drawerExpanded,
+            onToggle = {
+                drawerExpanded = !drawerExpanded
+                EprintHaptics.tick(view)
+            },
+            drawerLabel = "Sheet ${safeSheetIdx + 1}/${sheets.size} • ${dpi} DPI • ${if (cutLines) "Cut ON" else "Cut OFF"}",
+            expandedContent = {
+                // Sheet / Page Manager (+ Add Sheet + numbered pills 1..5 + Del active P2..P5)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    rows.forEachIndexed { idx, row ->
-                        val sel = selectedRow?.id == row.id
-                        Surface(
-                            onClick = { selectedDocId = row.id },
-                            shape = RoundedCornerShape(9.dp),
-                            color = if (sel) Color(0xFF0F766E) else Color(0xFF152A35),
-                            border = BorderStroke(if (sel) 1.5.dp else 1.dp, if (sel) Color(0xFF2DD4BF) else Color(0xFF284656)),
-                            modifier = Modifier.weight(1f)
+                    val canAddSheet = sheets.size < MAX_MULTI_SHEETS
+                    Surface(
+                        onClick = { addSheet() },
+                        enabled = canAddSheet,
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (canAddSheet) Color(0xFF0F766E) else Color(0xFF1A2E38),
+                        border = BorderStroke(1.dp, if (canAddSheet) Color(0xFF2DD4BF) else Color(0xFF334E5C))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Box(Modifier.padding(vertical = 6.dp, horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.NoteAdd, null, tint = if (canAddSheet) Color.White else Color(0xFF64748B), modifier = Modifier.size(13.dp))
+                            Text(
+                                if (canAddSheet) "Add Sheet" else "5/5",
+                                color = if (canAddSheet) Color.White else Color(0xFF64748B),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    sheets.forEachIndexed { idx, sheetList ->
+                        val active = idx == safeSheetIdx
+                        Surface(
+                            onClick = { switchSheet(idx); EprintHaptics.tick(view) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) Color(0xFF2DD4BF) else Color(0xFF152A35),
+                            border = BorderStroke(
+                                1.dp,
+                                if (active) Color(0xFF99F6E4)
+                                else if (sheetList.isNotEmpty()) Color(0xFF0F766E)
+                                else Color(0xFF284656)
+                            )
+                        ) {
+                            Box(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
                                 Text(
-                                    "${idx + 1}. ${row.label}",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
+                                    "${idx + 1}",
+                                    color = if (active) Color(0xFF042F2E) else Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold
                                 )
                             }
                         }
                     }
-                    if (rows.size < MAX_MULTI_DOCS) {
+                    Spacer(Modifier.weight(1f))
+                    // Page 1 strictly undeletable!
+                    if (safeSheetIdx > 0) {
                         Surface(
-                            onClick = { showAddDialog = true },
-                            shape = RoundedCornerShape(9.dp),
-                            color = Color(0xFF2DD4BF),
-                            modifier = Modifier.weight(1f)
+                            onClick = { deleteSheet(safeSheetIdx) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFEF4444).copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.55f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Icon(Icons.Default.Add, null, tint = Color(0xFF042F2E), modifier = Modifier.size(14.dp))
-                                Text("Add", color = Color(0xFF042F2E), fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold)
+                                Icon(Icons.Default.DeleteOutline, "Delete Page", tint = Color(0xFFF87171), modifier = Modifier.size(13.dp))
+                                Text("P${safeSheetIdx + 1}", color = Color(0xFFF87171), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
 
-                // Row 2: Selected Doc actions (Front / Back / Swap / Delete)
+                // Doc pills row (Doc 1..4)
+                if (rows.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        rows.forEachIndexed { idx, row ->
+                            val sel = selectedRow?.id == row.id
+                            Surface(
+                                onClick = { selectedDocId = row.id },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) Color(0xFF0F766E) else Color(0xFF152A35),
+                                border = BorderStroke(if (sel) 1.5.dp else 1.dp, if (sel) Color(0xFF2DD4BF) else Color(0xFF284656)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(Modifier.padding(vertical = 5.dp, horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                                    Text("${idx + 1}. ${row.label}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Selected Doc Actions (Edit Front / Edit Back / Swap / Delete)
                 if (selectedRow != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -925,6 +902,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                                 val idx = rows.indexOfFirst { it.id == selectedRow.id }
                                 if (idx >= 0) {
                                     rows[idx] = selectedRow.copy(front = selectedRow.back, back = selectedRow.front)
+                                    EprintHaptics.tick(view)
                                 }
                             },
                             shape = RoundedCornerShape(8.dp),
@@ -939,6 +917,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                             onClick = {
                                 rows.removeAll { it.id == selectedRow.id }
                                 selectedDocId = rows.firstOrNull()?.id
+                                EprintHaptics.tick(view)
                             },
                             shape = RoundedCornerShape(8.dp),
                             color = Color(0xFFEF4444).copy(alpha = 0.16f),
@@ -951,14 +930,14 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     }
                 }
 
-                // Row 3: Cut Line + Round/Square + CR-80/Large Fill
+                // Print Format Options (Cut Line / Round 3mm / CR-80 vs Large)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        onClick = { cutLines = !cutLines },
+                        onClick = { cutLines = !cutLines; EprintHaptics.tick(view) },
                         shape = RoundedCornerShape(8.dp),
                         color = if (cutLines) Color(0xFF0F766E) else Color(0xFF152A35),
                         border = BorderStroke(1.dp, if (cutLines) Color(0xFF2DD4BF) else Color(0xFF284656)),
@@ -969,7 +948,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                         }
                     }
                     Surface(
-                        onClick = { roundCorners = !roundCorners },
+                        onClick = { roundCorners = !roundCorners; EprintHaptics.tick(view) },
                         shape = RoundedCornerShape(8.dp),
                         color = if (roundCorners) Color(0xFF0284C7) else Color(0xFF152A35),
                         border = BorderStroke(1.dp, if (roundCorners) Color(0xFF7DD3FC) else Color(0xFF284656)),
@@ -980,7 +959,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                         }
                     }
                     Surface(
-                        onClick = { toggleLargeFill() },
+                        onClick = { toggleLargeFill(); EprintHaptics.tick(view) },
                         shape = RoundedCornerShape(8.dp),
                         color = if (largeFill) Color(0xFFF59E0B) else Color(0xFF152A35),
                         border = BorderStroke(1.dp, if (largeFill) Color(0xFFFDE68A) else Color(0xFF284656)),
@@ -997,63 +976,96 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     }
                 }
 
-                // Row 4: DPI chips + Export JPG / PDF / Print
+                // DPI selector row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Text("DPI", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     MultiCardSheetEngine.dpiOptions.forEach { d ->
                         val sel = dpi == d
                         Surface(
-                            onClick = { dpi = d },
+                            onClick = { dpi = d; EprintHaptics.tick(view) },
                             shape = RoundedCornerShape(7.dp),
                             color = if (sel) Color(0xFFF59E0B) else Color(0xFF152A35),
-                            border = BorderStroke(1.dp, if (sel) Color(0xFFFDE68A) else Color(0xFF284656))
+                            border = BorderStroke(1.dp, if (sel) Color(0xFFFDE68A) else Color(0xFF284656)),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Text(
-                                "$d",
-                                color = if (sel) Color(0xFF1C1917) else Color.White,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
-                            )
+                            Box(Modifier.padding(vertical = 5.dp), contentAlignment = Alignment.Center) {
+                                Text("$d", color = if (sel) Color(0xFF1C1917) else Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                            }
                         }
                     }
-                    Spacer(Modifier.width(2.dp))
-                    Button(
-                        onClick = { exportJpg() },
-                        enabled = hasAnyDocs && !isBusy,
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E), contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f).height(34.dp)
+                }
+            },
+            primaryContent = {
+                // Always-visible clean slim action bar
+                if (rows.size < MAX_MULTI_DOCS) {
+                    Surface(
+                        onClick = { showAddDialog = true },
+                        shape = RoundedCornerShape(9.dp),
+                        color = Color(0xFF2DD4BF),
+                        modifier = Modifier.height(36.dp)
                     ) {
-                        Text("JPG", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Default.Add, null, tint = Color(0xFF042F2E), modifier = Modifier.size(16.dp))
+                            Text("Add", color = Color(0xFF042F2E), fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                     }
-                    Button(
-                        onClick = { exportPdf() },
-                        enabled = hasAnyDocs && !isBusy,
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f).height(34.dp)
-                    ) {
-                        Text("PDF", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                    }
-                    Button(
-                        onClick = { printNow() },
-                        enabled = hasAnyDocs && !isBusy,
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7), contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f).height(34.dp)
-                    ) {
-                        Text("Print", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                Button(
+                    onClick = { exportJpg() },
+                    enabled = hasAnyDocs && !isBusy,
+                    shape = RoundedCornerShape(9.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E), contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).height(36.dp)
+                ) {
+                    Text("JPG", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                Button(
+                    onClick = { exportPdf() },
+                    enabled = hasAnyDocs && !isBusy,
+                    shape = RoundedCornerShape(9.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).height(36.dp)
+                ) {
+                    Text("PDF", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                Button(
+                    onClick = { printNow() },
+                    enabled = hasAnyDocs && !isBusy,
+                    shape = RoundedCornerShape(9.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7), contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).height(36.dp)
+                ) {
+                    Text("Print", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                Surface(
+                    onClick = { if (hasAnyDocs && !isBusy) sharePdf() },
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (hasAnyDocs) Color(0xFF1A3A4A) else Color(0xFF152A35),
+                    border = BorderStroke(1.dp, if (hasAnyDocs) Color(0xFF2DD4BF) else Color(0xFF284656)),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Share,
+                            contentDescription = "Share PDF",
+                            tint = if (hasAnyDocs) Color(0xFF2DD4BF) else Color(0xFF64748B),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
-        }
+        )
     }
 
     // "+ Add Document" Picker Dialog (Camera / Gallery / Auto-Slice PDF)

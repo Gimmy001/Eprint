@@ -1,5 +1,6 @@
 package com.docusnap.studio.ui
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -30,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,37 +45,44 @@ enum class EprintBannerKind {
 data class EprintBannerEvent(
     val id: Long,
     val message: String,
-    val kind: EprintBannerKind
+    val kind: EprintBannerKind,
+    val savedUri: Uri? = null,
+    val mime: String? = null
 )
 
 /**
  * Global lightweight notifier that triggers an iOS-style translucent teal
  * glossy glass pill from the top of the screen for all Image & PDF saves.
+ * Tapping the banner opens the saved file directly when [savedUri] is provided!
  */
 object EprintNotifier {
     internal var current by mutableStateOf<EprintBannerEvent?>(null)
     private var counter = 0L
 
-    fun notifyImageSaved() {
+    fun notifyImageSaved(savedUri: Uri? = null, mime: String = "image/jpeg") {
         counter += 1L
         current = EprintBannerEvent(
             id = counter,
-            message = "Image Saved Your Gallery",
-            kind = EprintBannerKind.IMAGE
+            message = EprintLang.t("Image Saved Your Gallery", "इमेज गैलरी में सेव हो गई"),
+            kind = EprintBannerKind.IMAGE,
+            savedUri = savedUri,
+            mime = mime
         )
     }
 
-    fun notifyPdfSaved() {
+    fun notifyPdfSaved(savedUri: Uri? = null) {
         counter += 1L
         current = EprintBannerEvent(
             id = counter,
-            message = "PDF Saved to Downloads",
-            kind = EprintBannerKind.PDF
+            message = EprintLang.t("PDF Saved to Downloads", "PDF डाउनलोड में सेव हो गई"),
+            kind = EprintBannerKind.PDF,
+            savedUri = savedUri,
+            mime = "application/pdf"
         )
     }
 
-    fun notifySaved(isPdf: Boolean) {
-        if (isPdf) notifyPdfSaved() else notifyImageSaved()
+    fun notifySaved(isPdf: Boolean, savedUri: Uri? = null) {
+        if (isPdf) notifyPdfSaved(savedUri) else notifyImageSaved(savedUri)
     }
 
     internal fun dismiss(id: Long? = null) {
@@ -89,6 +98,7 @@ object EprintNotifier {
  */
 @Composable
 fun EprintGlassBannerHost() {
+    val ctx = LocalContext.current
     val event = EprintNotifier.current
     var visible by remember { mutableStateOf(false) }
     var shownEvent by remember { mutableStateOf<EprintBannerEvent?>(null) }
@@ -97,7 +107,7 @@ fun EprintGlassBannerHost() {
         if (event != null) {
             shownEvent = event
             visible = true
-            delay(2200L)
+            delay(2800L)
             visible = false
             delay(320L)
             EprintNotifier.dismiss(event.id)
@@ -151,7 +161,14 @@ fun EprintGlassBannerHost() {
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) { visible = false }
+                    ) {
+                        visible = false
+                        val uri = item.savedUri
+                        val mime = item.mime
+                        if (uri != null && mime != null) {
+                            EprintShareHelper.openUri(ctx, uri, mime)
+                        }
+                    }
             ) {
                 Box(
                     modifier = Modifier
@@ -179,7 +196,7 @@ fun EprintGlassBannerHost() {
                             )
                     )
                     Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
@@ -200,14 +217,25 @@ fun EprintGlassBannerHost() {
                                 modifier = Modifier.size(16.dp)
                             )
                         }
-                        Text(
-                            text = item.message,
-                            color = Color.White,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.15.sp,
-                            maxLines = 1
-                        )
+                        Column {
+                            Text(
+                                text = item.message,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.15.sp,
+                                maxLines = 1
+                            )
+                            if (item.savedUri != null) {
+                                Text(
+                                    text = EprintLang.t("Tap to open", "खोलने के लिए टैप करें"),
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
             }

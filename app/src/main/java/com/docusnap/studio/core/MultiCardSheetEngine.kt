@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.*
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -304,7 +305,7 @@ object MultiCardSheetEngine {
         }, attr)
     }
 
-    /** Export every non-empty A4 sheet as its own crisp JPG in Pictures/Eprint. */
+    /** Export every non-empty A4 sheet as its own crisp JPG in Pictures/Eprint. Returns first/last Uri for quick preview. */
     fun saveMultiPageJpg(
         ctx: Context,
         pages: List<List<MultiDocRow>>,
@@ -312,20 +313,16 @@ object MultiCardSheetEngine {
         roundCorners: Boolean,
         largeFill: Boolean,
         requestedDpi: Int
-    ) {
+    ): Uri? {
         val nonEmpty = pages.filter { it.isNotEmpty() }
-        if (nonEmpty.isEmpty()) return
-        if (nonEmpty.size == 1) {
-            saveJpg(ctx, nonEmpty.first(), cutLines, roundCorners, largeFill, requestedDpi)
-            return
-        }
-
+        if (nonEmpty.isEmpty()) return null
         val effDpi = PdfCardSlicerEngine.effectiveCardDpi(requestedDpi)
         val scale = (effDpi / 300f).coerceIn(1f, 2f)
         val outW = (A4W * scale).roundToInt()
         val outH = (A4H * scale).roundToInt()
         val ts = System.currentTimeMillis()
         val resolver = ctx.contentResolver
+        var lastUri: Uri? = null
 
         nonEmpty.forEachIndexed { idx, sheetRows ->
             val bmp = try {
@@ -342,8 +339,13 @@ object MultiCardSheetEngine {
             bmp.recycle()
             val tagged = injectJpegDpi(baos.toByteArray(), requestedDpi)
 
+            val fileName = if (nonEmpty.size == 1) {
+                "Multi_Card_A4_${requestedDpi}dpi_${ts}.jpg"
+            } else {
+                "Multi_Card_A4_P${idx + 1}_${requestedDpi}dpi_${ts}.jpg"
+            }
             val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, "Multi_Card_A4_P${idx + 1}_${requestedDpi}dpi_${ts}.jpg")
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                 put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Eprint")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -352,23 +354,25 @@ object MultiCardSheetEngine {
             try {
                 resolver.openOutputStream(uri)?.use { it.write(tagged) } ?: error("Could not open stream")
                 resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                lastUri = uri
             } catch (e: Exception) {
                 resolver.delete(uri, null, null)
                 throw e
             }
         }
+        return lastUri
     }
 
-    /** Export all non-empty A4 sheets into ONE single multi-page PDF in Download/Eprint. */
+    /** Export all non-empty A4 sheets into ONE single multi-page PDF in Download/Eprint. Returns Uri for quick preview. */
     fun saveMultiPagePdf(
         ctx: Context,
         pages: List<List<MultiDocRow>>,
         cutLines: Boolean,
         roundCorners: Boolean,
         largeFill: Boolean
-    ) {
+    ): Uri? {
         val nonEmpty = pages.filter { it.isNotEmpty() }
-        if (nonEmpty.isEmpty()) return
+        if (nonEmpty.isEmpty()) return null
         val nameTag = if (nonEmpty.size == 1) "Multi_Card_A4" else "Multi_Card_A4_${nonEmpty.size}pages"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "${nameTag}_${System.currentTimeMillis()}.pdf")
@@ -394,10 +398,39 @@ object MultiCardSheetEngine {
                 }
             } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            return uri
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e
         }
+    }
+
+    /** Render all non-empty A4 sheets to a temp PDF in cacheDir for 1-tap WhatsApp/Gmail sharing. */
+    fun writeMultiPagePdfToCache(
+        ctx: Context,
+        pages: List<List<MultiDocRow>>,
+        cutLines: Boolean,
+        roundCorners: Boolean,
+        largeFill: Boolean
+    ): java.io.File? {
+        val nonEmpty = pages.filter { it.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return null
+        val outFile = java.io.File(ctx.cacheDir, "Multi_Card_Share_${System.currentTimeMillis()}.pdf")
+        outFile.outputStream().use { out ->
+            val doc = PdfDocument()
+            try {
+                nonEmpty.forEachIndexed { idx, sheetRows ->
+                    val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, idx + 1).create())
+                    page.canvas.scale(595f / A4W, 842f / A4H)
+                    drawSheet(page.canvas, sheetRows, cutLines, roundCorners, largeFill)
+                    doc.finishPage(page)
+                }
+                doc.writeTo(out)
+            } finally {
+                doc.close()
+            }
+        }
+        return outFile
     }
 
     /** Send ALL non-empty A4 sheets together as one multi-page print job. */

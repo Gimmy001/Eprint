@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,7 +65,7 @@ private val eprintTools = listOf(
     EprintTool("kb_resizer", "Photo Resizer & Compress", "MB to KB • HD sharp quality", "Photo & Form Studio", Icons.Default.PhotoSizeSelectLarge, Color(0xFF06B6D4), isLive = true),
     EprintTool("photo_sign", "Photo + Sign Joiner", "Sarkari exam form strip", "Photo & Form Studio", Icons.Default.ViewAgenda, Color(0xFF10B981), isLive = true),
     EprintTool("photo_dop", "Photo + Name & DOP", "Add name & date strip", "Photo & Form Studio", Icons.Default.PersonPin, Color(0xFFEC4899), isLive = true),
-    EprintTool("crop_rotate", "Free Crop & Rotate", "Pinch zoom, flip & ratios", "Photo & Form Studio", Icons.Default.CropRotate, Color(0xFF0EA5E9)),
+    EprintTool("crop_rotate", "Free Crop & Rotate", "Pinch zoom, flip & ratios", "Photo & Form Studio", Icons.Default.CropRotate, Color(0xFF0EA5E9), isLive = true),
     EprintTool("convert_exif", "Convert & EXIF Clean", "JPG/PNG/WebP & strip GPS", "Photo & Form Studio", Icons.Default.Transform, Color(0xFF9333EA)),
     EprintTool("qr_studio", "QR Code Studio", "Generate & live camera scan", "Photo & Form Studio", Icons.Default.QrCode2, Color(0xFF8B5CF6)),
 
@@ -72,10 +73,10 @@ private val eprintTools = listOf(
     EprintTool("pdf_unlock", "Unlock PDF", "Remove e-Aadhaar password", "PDF Suite", Icons.Default.LockOpen, Color(0xFFF59E0B)),
     EprintTool("pdf_lock", "Protect PDF", "Encrypt with password", "PDF Suite", Icons.Default.Lock, Color(0xFFD97706)),
     EprintTool("pdf_compress", "Compress PDF", "Vector-sharp smaller size", "PDF Suite", Icons.Default.Compress, Color(0xFFEF4444)),
-    EprintTool("img_to_pdf", "Image to PDF", "300 DPI A4 PDF builder", "PDF Suite", Icons.Default.PictureAsPdf, Color(0xFFDC2626)),
+    EprintTool("img_to_pdf", "Image to PDF", "300 DPI A4 PDF builder", "PDF Suite", Icons.Default.PictureAsPdf, Color(0xFFDC2626), isLive = true),
     EprintTool("pdf_to_img", "PDF to HD Images", "Export 300 DPI pages", "PDF Suite", Icons.Default.Image, Color(0xFFE11D48)),
-    EprintTool("pdf_merge", "Merge PDFs", "Combine & reorder PDFs", "PDF Suite", Icons.Default.CallMerge, Color(0xFFEA580C)),
-    EprintTool("pdf_split", "Split / Extract", "Save selected pages", "PDF Suite", Icons.Default.CallSplit, Color(0xFFF97316)),
+    EprintTool("pdf_merge", "Merge PDFs", "Combine & reorder PDFs", "PDF Suite", Icons.Default.CallMerge, Color(0xFFEA580C), isLive = true),
+    EprintTool("pdf_split", "Split / Extract", "Save selected pages", "PDF Suite", Icons.Default.CallSplit, Color(0xFFF97316), isLive = true),
     EprintTool("pdf_sign", "Sign PDF", "Pad, resize, rotate & place", "PDF Suite", Icons.Default.Draw, Color(0xFF2563EB)),
     EprintTool("pdf_redact", "Mask & Blur Your Documents", "Auto & manual blur/pixelate/white", "PDF Suite", Icons.Default.Security, Color(0xFF00B894), isLive = true),
     EprintTool("pdf_rotate", "Rotate & Reorder", "Turn, sort or drop pages", "PDF Suite", Icons.Default.RotateRight, Color(0xFFB45309)),
@@ -155,6 +156,18 @@ fun HomeScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val prefs = remember { ctx.getSharedPreferences("eprint_prefs", Context.MODE_PRIVATE) }
+    var recentIds by remember {
+        val raw = prefs.getString("recent_tools", "") ?: ""
+        mutableStateOf(raw.split(",").filter { id -> id.isNotBlank() && eprintTools.any { it.id == id && it.isLive } }.take(5))
+    }
+    fun openToolTracked(id: String) {
+        val updated = (listOf(id) + recentIds.filter { it != id }).take(5)
+        recentIds = updated
+        prefs.edit().putString("recent_tools", updated.joinToString(",")).apply()
+        onOpenTool(id)
+    }
+
     var bottomTab by rememberSaveable { mutableIntStateOf(0) }
     var search by rememberSaveable { mutableStateOf("") }
     var lastBackPress by remember { mutableLongStateOf(0L) }
@@ -182,7 +195,11 @@ fun HomeScreen(
                     (ctx as? Activity)?.finish()
                 } else {
                     lastBackPress = now
-                    Toast.makeText(ctx, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        ctx,
+                        EprintLang.t("Press back again to exit", "बाहर जाने के लिए फिर से बैक दबाएं"),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
         }
@@ -193,9 +210,9 @@ fun HomeScreen(
         bottomBar = {
             EprintBottomBar(
                 items = listOf(
-                    "Home" to Icons.Default.GridView,
-                    "My Files" to Icons.Default.FolderCopy,
-                    "Info" to Icons.Default.VerifiedUser
+                    EprintLang.t("Home", "होम") to Icons.Default.GridView,
+                    EprintLang.t("My Files", "मेरी फाइलें") to Icons.Default.FolderCopy,
+                    EprintLang.t("Info", "जानकारी") to Icons.Default.VerifiedUser
                 ),
                 selectedIndex = bottomTab,
                 isDark = isDark,
@@ -214,6 +231,9 @@ fun HomeScreen(
                             it.subtitle.lowercase().contains(q) ||
                             it.category.lowercase().contains(q)
                     }
+                }
+                val recentTools = remember(recentIds) {
+                    recentIds.mapNotNull { id -> eprintTools.firstOrNull { it.id == id } }.take(5)
                 }
                 LazyColumn(
                     state = listState,
@@ -246,7 +266,12 @@ fun HomeScreen(
                                     ) {
                                         Icon(Icons.Default.VerifiedUser, null, tint = liveGreen, modifier = Modifier.size(13.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Privacy Safe", color = liveGreen, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            EprintLang.t("Privacy Safe", "100% सुरक्षित"),
+                                            color = liveGreen,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
                                 IconButton(onClick = onToggleTheme, modifier = Modifier.size(34.dp)) {
@@ -271,7 +296,7 @@ fun HomeScreen(
                                 value = search,
                                 onValueChange = { search = it },
                                 modifier = Modifier.fillMaxWidth(),
-                                placeholder = { Text("Search tools...", fontSize = 14.sp) },
+                                placeholder = { Text(EprintLang.t("Search tools...", "टूल खोजें..."), fontSize = 14.sp) },
                                 leadingIcon = { Icon(Icons.Default.Search, null, tint = colors.onSurfaceVariant) },
                                 trailingIcon = {
                                     if (search.isNotEmpty()) {
@@ -291,18 +316,81 @@ fun HomeScreen(
                         }
                     }
 
+                    // Recently Used Row (shows up to 5 most-recent live tools!)
+                    if (search.isBlank() && recentTools.isNotEmpty()) {
+                        item(key = "recent_row", contentType = "recent") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = EprintLang.t("Recently Used", "हाल ही में इस्तेमाल"),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.onBackground
+                                )
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    items(recentTools, key = { "rec_${it.id}" }) { tool ->
+                                        val vis = toolVisuals[tool.id]!!
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = cardBg,
+                                            border = BorderStroke(1.2.dp, vis.liveBorderColor),
+                                            modifier = Modifier
+                                                .width(102.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable { openToolTracked(tool.id) }
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(vis.iconBrush, RoundedCornerShape(10.dp))
+                                                        .border(1.dp, vis.rimColor, RoundedCornerShape(10.dp)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Box(Modifier.fillMaxSize().background(glossySheenLive))
+                                                    Icon(tool.icon, tool.title, tint = Color.White, modifier = Modifier.size(18.dp))
+                                                }
+                                                Text(
+                                                    text = tool.title,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = colors.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (search.isNotBlank()) {
                         items(filtered.chunked(2), contentType = { "tool_row" }) { pair ->
                             ToolCardRow(pair, cardBg, cardBorder) { tool ->
-                                if (tool.isLive) onOpenTool(tool.id)
+                                if (tool.isLive) openToolTracked(tool.id)
                                 else Toast.makeText(ctx, "${tool.title} — coming next!", Toast.LENGTH_SHORT).show()
                             }
                         }
                     } else {
                         groupedToolRows.forEach { (cat, rows) ->
                             item(key = "hdr_$cat", contentType = "header") {
+                                val localizedCat = when (cat) {
+                                    "CSC & Print Studio" -> EprintLang.t(cat, "CSC और प्रिंट स्टूडियो")
+                                    "Photo & Form Studio" -> EprintLang.t(cat, "फोटो और फॉर्म स्टूडियो")
+                                    "PDF Suite" -> EprintLang.t(cat, "PDF टूल्स")
+                                    else -> cat
+                                }
                                 Text(
-                                    text = cat,
+                                    text = localizedCat,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.onBackground,
@@ -311,7 +399,7 @@ fun HomeScreen(
                             }
                             items(rows, key = { row -> "${cat}_${row.first().id}" }, contentType = { "tool_row" }) { pair ->
                                 ToolCardRow(pair, cardBg, cardBorder) { tool ->
-                                    if (tool.isLive) onOpenTool(tool.id)
+                                    if (tool.isLive) openToolTracked(tool.id)
                                     else Toast.makeText(ctx, "${tool.title} — coming next!", Toast.LENGTH_SHORT).show()
                                 }
                             }
@@ -873,13 +961,65 @@ private fun EprintInfoTab(
     cardBg: Color,
     cardBorder: Color
 ) {
+    val ctx = LocalContext.current
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Info & Appearance", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+            Text(EprintLang.t("Info & Appearance", "जानकारी और सेटिंग्स"), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+        }
+        item {
+            Surface(shape = RoundedCornerShape(14.dp), color = cardBg, border = BorderStroke(1.dp, cardBorder), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Default.Translate, null, tint = Color(0xFF0F766E))
+                        Column {
+                            Text(EprintLang.t("Language / भाषा", "भाषा / Language"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(
+                                if (EprintLang.isHindi) "हिन्दी सक्रिय है" else "English active",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            onClick = { EprintLang.setHindi(ctx, false) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (!EprintLang.isHindi) Color(0xFF0F766E) else Color.Transparent,
+                            border = BorderStroke(1.dp, if (!EprintLang.isHindi) Color(0xFF2DD4BF) else cardBorder)
+                        ) {
+                            Text(
+                                "EN",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (!EprintLang.isHindi) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = { EprintLang.setHindi(ctx, true) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (EprintLang.isHindi) Color(0xFF0F766E) else Color.Transparent,
+                            border = BorderStroke(1.dp, if (EprintLang.isHindi) Color(0xFF2DD4BF) else cardBorder)
+                        ) {
+                            Text(
+                                "हिन्दी",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (EprintLang.isHindi) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
         item {
             Surface(shape = RoundedCornerShape(14.dp), color = cardBg, border = BorderStroke(1.dp, cardBorder), modifier = Modifier.fillMaxWidth()) {
@@ -891,8 +1031,13 @@ private fun EprintInfoTab(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(if (isDark) Icons.Default.DarkMode else Icons.Default.LightMode, null, tint = Color(0xFF0F766E))
                         Column {
-                            Text("Dark Theme", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text(if (isDark) "Midnight Teal active" else "Pearl White active", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(EprintLang.t("Dark Theme", "डार्क थीम"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(
+                                if (isDark) EprintLang.t("Midnight Teal active", "डार्क टील सक्रिय")
+                                else EprintLang.t("Pearl White active", "लाइट व्हाइट सक्रिय"),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                     Switch(checked = isDark, onCheckedChange = { onToggleTheme() })
@@ -904,10 +1049,13 @@ private fun EprintInfoTab(
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.VerifiedUser, null, tint = Color(0xFF10B981))
-                        Text("Your Documents Stay Private", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(EprintLang.t("Your Documents Stay Private", "आपके दस्तावेज़ पूरी तरह सुरक्षित हैं"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     Text(
-                        "All your ID cards, photos, and PDFs are processed directly on your device. Files are saved to your phone storage only when you tap Save or Print.",
+                        EprintLang.t(
+                            "All your ID cards, photos, and PDFs are processed directly on your device. Files are saved to your phone storage only when you tap Save or Print.",
+                            "आपके सभी ID कार्ड, फोटो और PDF सीधे आपके फोन पर प्रोसेस होते हैं। फाइल तभी सेव होती है जब आप Save या Print दबाते हैं।"
+                        ),
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -29,11 +29,16 @@ import com.docusnap.studio.scan.rememberScanner
 import com.docusnap.studio.ui.BgRemoverScreen
 import com.docusnap.studio.ui.CropScreen
 import com.docusnap.studio.ui.EprintGlassBannerHost
+import com.docusnap.studio.ui.EprintLang
+import com.docusnap.studio.ui.FreeCropRotateScreen
 import com.docusnap.studio.ui.HomeScreen
+import com.docusnap.studio.ui.ImageToPdfScreen
 import com.docusnap.studio.ui.KbResizerScreen
 import com.docusnap.studio.ui.MultiCardScreen
 import com.docusnap.studio.ui.PassportPhotoScreen
 import com.docusnap.studio.ui.PdfCardSlicerScreen
+import com.docusnap.studio.ui.PdfCombineMode
+import com.docusnap.studio.ui.PdfMergeSplitScreen
 import com.docusnap.studio.ui.PhotoDopScreen
 import com.docusnap.studio.ui.PhotoSignScreen
 import com.docusnap.studio.ui.RedactScreen
@@ -46,6 +51,7 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        EprintLang.init(this)
         val prefs = getSharedPreferences("eprint_prefs", Context.MODE_PRIVATE)
         setContent {
             val sysDark = isSystemInDarkTheme()
@@ -170,6 +176,18 @@ private fun App(
         }
         activeTool == "photo_dop" -> {
             PhotoDopScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "img_to_pdf" -> {
+            ImageToPdfScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "pdf_merge" -> {
+            PdfMergeSplitScreen(PdfCombineMode.MERGE, onBack = { activeTool = "home" })
+        }
+        activeTool == "pdf_split" -> {
+            PdfMergeSplitScreen(PdfCombineMode.SPLIT, onBack = { activeTool = "home" })
+        }
+        activeTool == "crop_rotate" -> {
+            FreeCropRotateScreen(onBack = { activeTool = "home" })
         }
         else -> {
             holder.SaveableStateProvider("home") {
