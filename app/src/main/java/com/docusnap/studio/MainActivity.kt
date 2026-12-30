@@ -125,17 +125,6 @@ private fun App(
         if (uri != null) open(uri) { cropping = it }
     }
 
-    // Double-back-to-exit guard on Home screen
-    BackHandler(enabled = activeTool == "home" && cropping == null) {
-        val now = System.currentTimeMillis()
-        if (now - lastBackPress < 2000L) {
-            (ctx as? Activity)?.finish()
-        } else {
-            lastBackPress = now
-            Toast.makeText(ctx, "Press back again to exit", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     val source = cropping
     when {
         source != null -> {
@@ -179,11 +168,13 @@ private fun App(
             PhotoDopScreen(onBack = { activeTool = "home" })
         }
         else -> {
-            HomeScreen(
-                isDark = isDark,
-                onToggleTheme = onToggleTheme,
-                onOpenTool = { id -> activeTool = id }
-            )
+            holder.SaveableStateProvider("home") {
+                HomeScreen(
+                    isDark = isDark,
+                    onToggleTheme = onToggleTheme,
+                    onOpenTool = { id -> activeTool = id }
+                )
+            }
         }
     }
 }

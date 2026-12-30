@@ -331,7 +331,7 @@ fun PhotoSignScreen(onBack: () -> Unit) {
         isBusy = true
         scope.launch(Dispatchers.IO) {
             try {
-                KbResizerEngine.saveCompressedImage(ctx, res)
+                KbResizerEngine.saveCompressedImage(ctx, res, prefix = "Photo_Sign")
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintNotifier.notifyImageSaved()

@@ -270,8 +270,8 @@ object KbResizerEngine {
     }
 
     /** Save final compressed image permanently to Pictures/Eprint ONLY when user taps Save. */
-    fun saveCompressedImage(ctx: Context, result: CompressedImageResult): String {
-        val name = "Eprint_${result.sizeBytes / 1024}KB_${System.currentTimeMillis()}.${result.format.ext}"
+    fun saveCompressedImage(ctx: Context, result: CompressedImageResult, prefix: String = "Compressed_Img"): String {
+        val name = "${prefix}_${result.sizeBytes / 1024}KB_${System.currentTimeMillis()}.${result.format.ext}"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, result.format.mime)

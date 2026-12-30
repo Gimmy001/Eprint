@@ -167,7 +167,7 @@ fun save(ctx: Context, pdf: Boolean, write: (OutputStream) -> Unit) {
     val collection = if (pdf) MediaStore.Downloads.EXTERNAL_CONTENT_URI
     else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     val values = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, "Eprint_${System.currentTimeMillis()}" + if (pdf) ".pdf" else ".jpg")
+        put(MediaStore.MediaColumns.DISPLAY_NAME, "ID_Card_A4_${System.currentTimeMillis()}" + if (pdf) ".pdf" else ".jpg")
         put(MediaStore.MediaColumns.MIME_TYPE, if (pdf) "application/pdf" else "image/jpeg")
         put(MediaStore.MediaColumns.RELATIVE_PATH, (if (pdf) "Download" else "Pictures") + "/Eprint")
         put(MediaStore.MediaColumns.IS_PENDING, 1)

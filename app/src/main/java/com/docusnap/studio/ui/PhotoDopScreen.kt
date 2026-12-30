@@ -332,7 +332,7 @@ fun PhotoDopScreen(onBack: () -> Unit) {
         isBusy = true
         scope.launch(Dispatchers.IO) {
             try {
-                KbResizerEngine.saveCompressedImage(ctx, res)
+                KbResizerEngine.saveCompressedImage(ctx, res, prefix = "Photo_DOP")
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintNotifier.notifyImageSaved()

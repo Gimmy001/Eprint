@@ -275,7 +275,7 @@ object RedactEngine {
     /** Save redacted bitmap as crisp high-quality JPG to Pictures/Eprint. */
     fun saveRedactedJpg(ctx: Context, bmp: Bitmap) {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "Eprint_Safe_${System.currentTimeMillis()}.jpg")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "Masked_Doc_${System.currentTimeMillis()}.jpg")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
             put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Eprint")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -296,7 +296,7 @@ object RedactEngine {
     /** Save redacted bitmap as a clean single-page PDF to Download/Eprint. */
     fun saveRedactedPdf(ctx: Context, bmp: Bitmap) {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "Eprint_Safe_${System.currentTimeMillis()}.pdf")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "Masked_Doc_${System.currentTimeMillis()}.pdf")
             put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
             put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Eprint")
             put(MediaStore.MediaColumns.IS_PENDING, 1)

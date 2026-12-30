@@ -1,10 +1,12 @@
 package com.docusnap.studio.ui
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -14,14 +16,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -30,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 data class EprintTool(
     val id: String,
@@ -92,13 +98,40 @@ fun HomeScreen(
     onOpenTool: (String) -> Unit
 ) {
     val ctx = LocalContext.current
-    var bottomTab by remember { mutableIntStateOf(0) }
-    var search by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    var bottomTab by rememberSaveable { mutableIntStateOf(0) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var lastBackPress by remember { mutableLongStateOf(0L) }
     val colors = MaterialTheme.colorScheme
     val cardBg = if (isDark) Color(0xFF13202E) else Color.White
     val cardBorder = if (isDark) Color(0xFF233647) else Color(0xFFE2E8F0)
     val accentTeal = Color(0xFF0F766E)
     val liveGreen = Color(0xFF10B981)
+
+    // Smart Back navigation:
+    // 1) My Files / Info tab -> jump back to Home tab
+    // 2) Active search -> clear search
+    // 3) Scrolled down on Home -> smooth scroll to top (double-tap exits safely)
+    // 4) At Home top -> double-back exits app
+    BackHandler {
+        when {
+            bottomTab != 0 -> bottomTab = 0
+            search.isNotBlank() -> search = ""
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 -> {
+                scope.launch { listState.animateScrollToItem(0) }
+            }
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPress < 2000L) {
+                    (ctx as? Activity)?.finish()
+                } else {
+                    lastBackPress = now
+                    Toast.makeText(ctx, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     Scaffold(
         containerColor = colors.background,
@@ -128,6 +161,7 @@ fun HomeScreen(
                     }
                 }
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.padding(pad).fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -239,6 +273,20 @@ fun HomeScreen(
     }
 }
 
+private fun lightenColor(c: Color, amount: Float): Color = Color(
+    red = (c.red + (1f - c.red) * amount).coerceIn(0f, 1f),
+    green = (c.green + (1f - c.green) * amount).coerceIn(0f, 1f),
+    blue = (c.blue + (1f - c.blue) * amount).coerceIn(0f, 1f),
+    alpha = c.alpha
+)
+
+private fun darkenColor(c: Color, amount: Float): Color = Color(
+    red = (c.red * (1f - amount)).coerceIn(0f, 1f),
+    green = (c.green * (1f - amount)).coerceIn(0f, 1f),
+    blue = (c.blue * (1f - amount)).coerceIn(0f, 1f),
+    alpha = c.alpha
+)
+
 @Composable
 private fun ToolCardRow(
     pair: List<EprintTool>,
@@ -249,6 +297,7 @@ private fun ToolCardRow(
 ) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         pair.forEach { tool ->
+            val iconBase = if (tool.id == "pdf_redact") Color(0xFF00B894) else tool.iconColor
             Surface(
                 modifier = Modifier
                     .weight(1f)
@@ -259,7 +308,7 @@ private fun ToolCardRow(
                 shadowElevation = if (isDark) 0.dp else 2.dp,
                 border = BorderStroke(
                     width = if (tool.isLive) 1.5.dp else 1.dp,
-                    color = if (tool.isLive) Color(0xFF10B981).copy(alpha = 0.7f) else cardBorder
+                    color = if (tool.isLive) iconBase.copy(alpha = 0.78f) else cardBorder
                 )
             ) {
                 Column(modifier = Modifier.padding(13.dp)) {
@@ -268,35 +317,59 @@ private fun ToolCardRow(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Top
                     ) {
-                        val isGlowShield = tool.id == "pdf_redact"
+                        val iconShape = RoundedCornerShape(12.dp)
+                        val gradTop = lightenColor(iconBase, 0.30f)
+                        val gradBot = darkenColor(iconBase, 0.16f)
+                        val rimColor = lightenColor(iconBase, 0.56f)
                         Box(
                             modifier = Modifier
-                                .size(if (isGlowShield) 40.dp else 38.dp)
-                                .background(
-                                    brush = if (isGlowShield) {
-                                        Brush.linearGradient(
-                                            listOf(Color(0xFF00D2A0), Color(0xFF059669))
+                                .size(40.dp)
+                                .then(
+                                    if (tool.isLive) {
+                                        Modifier.shadow(
+                                            elevation = 6.dp,
+                                            shape = iconShape,
+                                            ambientColor = iconBase,
+                                            spotColor = iconBase
                                         )
                                     } else {
-                                        Brush.linearGradient(
-                                            listOf(
-                                                if (tool.isLive) tool.iconColor else tool.iconColor.copy(alpha = 0.75f),
-                                                if (tool.isLive) tool.iconColor else tool.iconColor.copy(alpha = 0.75f)
-                                            )
+                                        Modifier
+                                    }
+                                )
+                                .clip(iconShape)
+                                .background(
+                                    brush = Brush.linearGradient(
+                                        listOf(
+                                            if (tool.isLive) gradTop else gradTop.copy(alpha = 0.78f),
+                                            if (tool.isLive) iconBase else iconBase.copy(alpha = 0.78f),
+                                            if (tool.isLive) gradBot else gradBot.copy(alpha = 0.78f)
                                         )
-                                    },
-                                    shape = RoundedCornerShape(12.dp)
+                                    ),
+                                    shape = iconShape
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (isGlowShield) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = Color.Transparent,
-                                    border = BorderStroke(1.5.dp, Color(0xFF99F6E4).copy(alpha = 0.9f)),
-                                    modifier = Modifier.fillMaxSize()
-                                ) {}
-                            }
+                            // Subtle iOS-style top glossy glass sheen
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0.0f to Color.White.copy(alpha = if (tool.isLive) 0.34f else 0.22f),
+                                            0.44f to Color.White.copy(alpha = if (tool.isLive) 0.08f else 0.04f),
+                                            0.50f to Color.Transparent
+                                        )
+                                    )
+                            )
+                            Surface(
+                                shape = iconShape,
+                                color = Color.Transparent,
+                                border = BorderStroke(
+                                    width = 1.25.dp,
+                                    color = rimColor.copy(alpha = if (tool.isLive) 0.90f else 0.48f)
+                                ),
+                                modifier = Modifier.fillMaxSize()
+                            ) {}
                             Icon(tool.icon, contentDescription = tool.title, tint = Color.White, modifier = Modifier.size(21.dp))
                         }
                         if (!tool.isLive) {
@@ -579,15 +652,70 @@ internal fun EprintBottomBar(
 
 @Composable
 private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, cardBorder: Color) {
-    val docs = remember { loadSavedEprintDocs(ctx) }
+    val prefs = remember { ctx.getSharedPreferences("eprint_prefs", Context.MODE_PRIVATE) }
+    var hiddenUris by remember {
+        mutableStateOf(prefs.getStringSet("hidden_my_files", emptySet())?.toSet() ?: emptySet())
+    }
+    var docs by remember(hiddenUris) {
+        mutableStateOf(loadSavedEprintDocs(ctx, hiddenUris))
+    }
+    var showClearDialog by remember { mutableStateOf(false) }
+
+    fun hideOne(uri: Uri) {
+        val updated = hiddenUris + uri.toString()
+        prefs.edit().putStringSet("hidden_my_files", updated).apply()
+        hiddenUris = updated
+        clearAppTempCache(ctx)
+        Toast.makeText(ctx, "Removed from list (Gallery safe)", Toast.LENGTH_SHORT).show()
+    }
+
+    fun clearAllFromListAndCache() {
+        val allNow = docs.map { it.uri.toString() }.toSet()
+        val updated = hiddenUris + allNow
+        prefs.edit().putStringSet("hidden_my_files", updated).apply()
+        hiddenUris = updated
+        clearAppTempCache(ctx)
+        showClearDialog = false
+        Toast.makeText(ctx, "List & app cache cleared (Gallery safe)", Toast.LENGTH_SHORT).show()
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Text("My Files", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-            Text("Saved PDFs & prints in Download/Eprint and Pictures/Eprint", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("My Files", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        "Saved PDFs & prints in Download/Eprint and Pictures/Eprint",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (docs.isNotEmpty()) {
+                    Surface(
+                        onClick = { showClearDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFEF4444).copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f))
+                    ) {
+                        Box(Modifier.padding(9.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.DeleteSweep,
+                                contentDescription = "Clear all from list & cache",
+                                tint = Color(0xFFEF4444),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
         if (docs.isEmpty()) {
             item {
@@ -595,13 +723,17 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                     Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(38.dp), tint = Color(0xFF0F766E))
                         Spacer(Modifier.height(8.dp))
-                        Text("No saved files yet", fontWeight = FontWeight.Bold)
-                        Text("Open ID Card A4 Print and tap A4 PDF or JPG to save.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("No files in list", fontWeight = FontWeight.Bold)
+                        Text(
+                            "Saved files also stay safe in your Gallery & Download folder.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
         } else {
-            items(docs) { doc ->
+            items(docs, key = { it.uri.toString() }) { doc ->
                 Surface(
                     onClick = {
                         try {
@@ -619,7 +751,11 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                     border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Icon(
                             if (doc.mime.contains("pdf")) Icons.Default.PictureAsPdf else Icons.Default.Image,
                             null,
@@ -630,15 +766,61 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                             Text(doc.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${(doc.sizeBytes / 1024L).coerceAtLeast(1L)} KB", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        IconButton(
+                            onClick = { hideOne(doc.uri) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.DeleteOutline,
+                                contentDescription = "Remove from list",
+                                tint = Color(0xFFEF4444).copy(alpha = 0.85f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
         }
     }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text("Clear App List & Cache?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This clears all items from Eprint's My Files list and frees temporary app cache.\n\nYour saved photos & PDFs in Phone Gallery and Download folder will stay 100% SAFE."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { clearAllFromListAndCache() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444), contentColor = Color.White)
+                ) {
+                    Text("Clear All", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
-private fun loadSavedEprintDocs(ctx: Context): List<SavedDoc> {
+/** Delete temporary app cache files while preserving active ID card draft slots. */
+private fun clearAppTempCache(ctx: Context) {
+    try {
+        ctx.cacheDir?.listFiles()?.forEach { f ->
+            if (f.name != "draft_0.jpg" && f.name != "draft_1.jpg") {
+                if (f.isDirectory) f.deleteRecursively() else f.delete()
+            }
+        }
+    } catch (_: Exception) {}
+}
+
+private fun loadSavedEprintDocs(ctx: Context, hiddenUris: Set<String> = emptySet()): List<SavedDoc> {
     val results = mutableListOf<SavedDoc>()
     val projection = arrayOf(
         MediaStore.MediaColumns._ID,
@@ -667,10 +849,11 @@ private fun loadSavedEprintDocs(ctx: Context): List<SavedDoc> {
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val uri = Uri.withAppendedPath(collection, id.toString())
+                    if (uri.toString() in hiddenUris) continue
                     results.add(
                         SavedDoc(
                             uri = uri,
-                            name = cursor.getString(nameCol) ?: "Eprint_File",
+                            name = cursor.getString(nameCol) ?: "Saved_File",
                             mime = cursor.getString(mimeCol) ?: "application/octet-stream",
                             sizeBytes = cursor.getLong(sizeCol)
                         )
@@ -724,7 +907,7 @@ private fun EprintInfoTab(
                         Text("Your Documents Stay Private", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     Text(
-                        "All your ID cards, photos, and PDFs are processed directly on your device. Files are saved to your phone storage only when you tap A4 PDF, JPG, or Print.",
+                        "All your ID cards, photos, and PDFs are processed directly on your device. Files are saved to your phone storage only when you tap Save or Print.",
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
