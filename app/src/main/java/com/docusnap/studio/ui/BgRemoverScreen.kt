@@ -180,7 +180,7 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                     } else {
                         snap.recycle()
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(ctx, "No subject detected. Use Auto Color, Magic or Manual.", Toast.LENGTH_SHORT).show()
+                            EprintNotifier.notifyError("No subject found")
                             isProcessing = false
                         }
                     }

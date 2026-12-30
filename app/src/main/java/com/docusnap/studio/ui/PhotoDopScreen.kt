@@ -340,7 +340,7 @@ fun PhotoDopScreen(onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not save: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Save failed")
                 }
             }
         }

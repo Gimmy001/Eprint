@@ -3,10 +3,13 @@ package com.docusnap.studio.ui
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Color as AndroidColor
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
 import android.net.Uri
 import android.provider.MediaStore
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -29,7 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -48,9 +50,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.tan
 
 private enum class CropAspectOpt(val label: String, val ratio: Float?) {
     FREE("Free", null),
@@ -61,14 +63,67 @@ private enum class CropAspectOpt(val label: String, val ratio: Float?) {
     A4("A4", 210f / 297f)
 }
 
+private enum class CropSliderMode(val label: String) {
+    NONE(""),
+    H_TILT("Horizontal"),
+    V_TILT("Vertical"),
+    ROTATE_360("0–360°")
+}
+
 private enum class CropDragHandle { NONE, TL, TR, BR, BL, MOVE }
 
-private fun rotateFlipBitmap(src: Bitmap, rotationDeg: Int, flipH: Boolean, flipV: Boolean): Bitmap {
-    val m = Matrix().apply {
-        postRotate(rotationDeg.toFloat())
-        postScale(if (flipH) -1f else 1f, if (flipV) -1f else 1f)
+/**
+ * High-quality anti-aliased transform supporting 90° step rotation + 0..360° free rotation,
+ * H/V flip, and zero-centered Horizontal/Vertical skew-tilt while keeping maximum pixel sharpness.
+ */
+private fun transformBitmapHd(
+    src: Bitmap,
+    totalRotDeg: Float,
+    flipH: Boolean,
+    flipV: Boolean,
+    hTiltDeg: Float,
+    vTiltDeg: Float
+): Bitmap {
+    val normRot = ((totalRotDeg % 360f) + 360f) % 360f
+    val isIdentity = normRot == 0f && !flipH && !flipV && hTiltDeg == 0f && vTiltDeg == 0f
+    if (isIdentity) return src
+
+    val m = Matrix()
+    val cx = src.width / 2f
+    val cy = src.height / 2f
+    m.postTranslate(-cx, -cy)
+    m.postScale(if (flipH) -1f else 1f, if (flipV) -1f else 1f)
+    if (hTiltDeg != 0f || vTiltDeg != 0f) {
+        val kx = tan(Math.toRadians(hTiltDeg.toDouble())).toFloat().coerceIn(-0.9f, 0.9f)
+        val ky = tan(Math.toRadians(vTiltDeg.toDouble())).toFloat().coerceIn(-0.9f, 0.9f)
+        m.postSkew(kx, ky)
     }
-    return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+    if (normRot != 0f) {
+        m.postRotate(normRot)
+    }
+
+    val bounds = RectF(0f, 0f, src.width.toFloat(), src.height.toFloat())
+    m.mapRect(bounds)
+    // Cap output safely below OOM (~4096 px max side) while keeping full crisp resolution
+    val maxSide = 4096f
+    val curMax = maxOf(bounds.width(), bounds.height()).coerceAtLeast(1f)
+    val safetyScale = if (curMax > maxSide) maxSide / curMax else 1f
+    if (safetyScale < 1f) {
+        m.postScale(safetyScale, safetyScale)
+        bounds.set(0f, 0f, src.width.toFloat(), src.height.toFloat())
+        m.mapRect(bounds)
+    }
+
+    val outW = bounds.width().roundToInt().coerceAtLeast(16)
+    val outH = bounds.height().roundToInt().coerceAtLeast(16)
+    m.postTranslate(-bounds.left, -bounds.top)
+
+    val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    val cv = AndroidCanvas(out)
+    cv.drawColor(AndroidColor.WHITE)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+    cv.drawBitmap(src, m, paint)
+    return out
 }
 
 private fun saveCroppedJpg(ctx: Context, bmp: Bitmap): Uri {
@@ -82,7 +137,8 @@ private fun saveCroppedJpg(ctx: Context, bmp: Bitmap): Uri {
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Could not create image")
     try {
         resolver.openOutputStream(uri)?.use { out ->
-            bmp.compress(Bitmap.CompressFormat.JPEG, 96, out)
+            // 100% quality so cropped high-res documents/PAN cards stay razor crisp!
+            bmp.compress(Bitmap.CompressFormat.JPEG, 100, out)
         } ?: error("Could not open stream")
         resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         return uri
@@ -100,25 +156,33 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
 
     var baseBmp by remember { mutableStateOf<Bitmap?>(null) }
     var workingBmp by remember { mutableStateOf<Bitmap?>(null) }
-    var rotDeg by remember { mutableIntStateOf(0) }
+    var stepRotDeg by remember { mutableIntStateOf(0) }
+    var freeRotDeg by remember { mutableFloatStateOf(0f) } // 0..360°
+    var hTiltDeg by remember { mutableFloatStateOf(0f) }   // -45..0..+45°
+    var vTiltDeg by remember { mutableFloatStateOf(0f) }   // -45..0..+45°
     var flipH by remember { mutableStateOf(false) }
     var flipV by remember { mutableStateOf(false) }
     var aspect by remember { mutableStateOf(CropAspectOpt.FREE) }
+    var activeSlider by remember { mutableStateOf(CropSliderMode.NONE) }
 
     // Normalized crop box [0..1] on workingBmp
-    var cropL by remember { mutableFloatStateOf(0.06f) }
-    var cropT by remember { mutableFloatStateOf(0.06f) }
-    var cropR by remember { mutableFloatStateOf(0.94f) }
-    var cropB by remember { mutableFloatStateOf(0.94f) }
+    var cropL by remember { mutableFloatStateOf(0.05f) }
+    var cropT by remember { mutableFloatStateOf(0.05f) }
+    var cropR by remember { mutableFloatStateOf(0.95f) }
+    var cropB by remember { mutableFloatStateOf(0.95f) }
 
     var drawerExpanded by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
 
-    fun applyTransform() {
+    val totalRotDeg = ((stepRotDeg + freeRotDeg) % 360f + 360f) % 360f
+
+    fun applyTransform(resetBox: Boolean = false) {
         val src = baseBmp ?: return
-        workingBmp = rotateFlipBitmap(src, rotDeg, flipH, flipV)
-        cropL = 0.05f; cropT = 0.05f; cropR = 0.95f; cropB = 0.95f
+        workingBmp = transformBitmapHd(src, stepRotDeg + freeRotDeg, flipH, flipV, hTiltDeg, vTiltDeg)
+        if (resetBox) {
+            cropL = 0.05f; cropT = 0.05f; cropR = 0.95f; cropB = 0.95f
+        }
     }
 
     fun applyAspectRatio(opt: CropAspectOpt) {
@@ -126,7 +190,7 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
         val bmp = workingBmp ?: return
         val target = opt.ratio ?: return
         val imgRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
-        val normRatio = target / imgRatio // (cropR-cropL) / (cropB-cropT)
+        val normRatio = target / imgRatio
         var w = 0.86f
         var h = w / normRatio
         if (h > 0.86f) {
@@ -142,16 +206,19 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
     fun loadPickedUri(uri: Uri) {
         scope.launch(Dispatchers.IO) {
             try {
-                val bmp = loadBitmap(ctx, uri, 2600)
+                // Full crisp resolution up to 4096px!
+                val bmp = loadBitmap(ctx, uri, 4096)
                 withContext(Dispatchers.Main) {
                     baseBmp = bmp
                     workingBmp = bmp
-                    rotDeg = 0; flipH = false; flipV = false
+                    stepRotDeg = 0; freeRotDeg = 0f; hTiltDeg = 0f; vTiltDeg = 0f
+                    flipH = false; flipV = false
                     aspect = CropAspectOpt.FREE
-                    cropL = 0.06f; cropT = 0.06f; cropR = 0.94f; cropB = 0.94f
+                    activeSlider = CropSliderMode.NONE
+                    cropL = 0.05f; cropT = 0.05f; cropR = 0.95f; cropB = 0.95f
                 }
             } catch (_: Exception) {
-                withContext(Dispatchers.Main) { Toast.makeText(ctx, "Could not open image.", Toast.LENGTH_SHORT).show() }
+                withContext(Dispatchers.Main) { EprintNotifier.notifyError("Cannot open image") }
             }
         }
     }
@@ -169,7 +236,7 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
             cameraUri = uri
             cameraLauncher.launch(uri)
         } catch (_: Exception) {
-            Toast.makeText(ctx, "Camera unavailable.", Toast.LENGTH_SHORT).show()
+            EprintNotifier.notifyError("Camera unavailable")
         }
     }
 
@@ -188,16 +255,16 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
             try {
                 val outBmp = buildCroppedBitmap() ?: error("No photo")
                 val uri = saveCroppedJpg(ctx, outBmp)
-                outBmp.recycle()
+                if (outBmp !== workingBmp) outBmp.recycle()
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
                     EprintNotifier.notifyImageSaved(savedUri = uri, mime = "image/jpeg")
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not save: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Save failed")
                 }
             }
         }
@@ -209,17 +276,17 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
             try {
                 val outBmp = buildCroppedBitmap() ?: error("No photo")
                 val file = File(ctx.cacheDir, "Cropped_Share_${System.currentTimeMillis()}.jpg")
-                file.outputStream().use { outBmp.compress(Bitmap.CompressFormat.JPEG, 96, it) }
-                outBmp.recycle()
+                file.outputStream().use { outBmp.compress(Bitmap.CompressFormat.JPEG, 100, it) }
+                if (outBmp !== workingBmp) outBmp.recycle()
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
                     EprintShareHelper.shareCacheFile(ctx, file, "image/jpeg", "Share Cropped Photo")
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not share: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Share failed")
                 }
             }
         }
@@ -257,7 +324,7 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Free Crop & Rotate", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
                 if (bmp != null) {
-                    Text("${outWpx}×${outHpx} px • ${aspect.label} • ${rotDeg}°", color = Color(0xFF2DD4BF), fontSize = 10.sp)
+                    Text("${outWpx}×${outHpx} px • ${aspect.label} • ${totalRotDeg.roundToInt()}°", color = Color(0xFF2DD4BF), fontSize = 10.sp)
                 }
             }
         }
@@ -279,9 +346,9 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.CropRotate, null, tint = Color.White, modifier = Modifier.size(38.dp))
                     }
-                    Text("Crop, Rotate & Flip Studio", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Crop, Rotate & Tilt Studio", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "Drag the 4 crisp corner handles to crop freely or lock exact ratios (1:1, 4:5, 3:4, 16:9, A4), plus 90° rotate & flip.",
+                        "HD lossless crop with ratio presets, auto-Free corner drag, H/V tilt & 0–360° smooth rotation.",
                         color = Color(0xFF94A3B8),
                         fontSize = 12.5.sp,
                         textAlign = TextAlign.Center
@@ -337,18 +404,24 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                                 )
                                 val nearest = corners.minByOrNull { (it.second - down.position).getDistance() }
                                 val handle = when {
-                                    nearest != null && (nearest.second - down.position).getDistance() < 64f -> nearest.first
+                                    nearest != null && (nearest.second - down.position).getDistance() < 68f -> nearest.first
                                     down.position.x in sx(cropL)..sx(cropR) && down.position.y in sy(cropT)..sy(cropB) -> CropDragHandle.MOVE
                                     else -> CropDragHandle.NONE
                                 }
                                 if (handle == CropDragHandle.NONE) return@awaitEachGesture
 
                                 val minFrac = 0.08f
+                                var switchedToFree = false
                                 do {
                                     val ev = awaitPointerEvent()
                                     val ch = ev.changes.firstOrNull { it.pressed } ?: break
                                     val dx = (ch.position.x - ch.previousPosition.x) / dw
                                     val dy = (ch.position.y - ch.previousPosition.y) / dh
+                                    if (handle != CropDragHandle.MOVE && aspect != CropAspectOpt.FREE && !switchedToFree) {
+                                        // Automatically highlight "Free" teal pill as soon as user resizes any corner!
+                                        aspect = CropAspectOpt.FREE
+                                        switchedToFree = true
+                                    }
                                     when (handle) {
                                         CropDragHandle.TL -> {
                                             cropL = (cropL + dx).coerceIn(0f, cropR - minFrac)
@@ -390,7 +463,8 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                     drawImage(
                         image = img,
                         dstOffset = IntOffset(imgL.roundToInt(), imgT.roundToInt()),
-                        dstSize = IntSize(dw.roundToInt().coerceAtLeast(1), dh.roundToInt().coerceAtLeast(1))
+                        dstSize = IntSize(dw.roundToInt().coerceAtLeast(1), dh.roundToInt().coerceAtLeast(1)),
+                        filterQuality = FilterQuality.High
                     )
 
                     val cl = imgL + cropL * dw
@@ -398,14 +472,12 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                     val cr = imgL + cropR * dw
                     val cb = imgT + cropB * dh
 
-                    // Dimmed mask outside crop box
                     val dim = Color(0x99000000)
                     drawRect(dim, Offset(imgL, imgT), Size(dw, (ct - imgT).coerceAtLeast(0f)))
                     drawRect(dim, Offset(imgL, cb), Size(dw, (imgT + dh - cb).coerceAtLeast(0f)))
                     drawRect(dim, Offset(imgL, ct), Size((cl - imgL).coerceAtLeast(0f), (cb - ct).coerceAtLeast(0f)))
                     drawRect(dim, Offset(cr, ct), Size((imgL + dw - cr).coerceAtLeast(0f), (cb - ct).coerceAtLeast(0f)))
 
-                    // Rule-of-thirds grid lines
                     val gridCol = Color.White.copy(alpha = 0.45f)
                     for (i in 1..2) {
                         val gx = cl + (cr - cl) * (i / 3f)
@@ -414,23 +486,17 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                         drawLine(gridCol, Offset(cl, gy), Offset(cr, gy), strokeWidth = 1f)
                     }
 
-                    // Crop box outline
                     drawRect(Color(0xFF2DD4BF), Offset(cl, ct), Size(cr - cl, cb - ct), style = Stroke(2.4f))
 
-                    // Bold corner grab handles
                     val handleLen = 22f
                     val hw = 6f
                     val hc = Color.White
-                    // TL
                     drawLine(hc, Offset(cl, ct), Offset(cl + handleLen, ct), strokeWidth = hw)
                     drawLine(hc, Offset(cl, ct), Offset(cl, ct + handleLen), strokeWidth = hw)
-                    // TR
                     drawLine(hc, Offset(cr, ct), Offset(cr - handleLen, ct), strokeWidth = hw)
                     drawLine(hc, Offset(cr, ct), Offset(cr, ct + handleLen), strokeWidth = hw)
-                    // BR
                     drawLine(hc, Offset(cr, cb), Offset(cr - handleLen, cb), strokeWidth = hw)
                     drawLine(hc, Offset(cr, cb), Offset(cr, cb - handleLen), strokeWidth = hw)
-                    // BL
                     drawLine(hc, Offset(cl, cb), Offset(cl + handleLen, cb), strokeWidth = hw)
                     drawLine(hc, Offset(cl, cb), Offset(cl, cb - handleLen), strokeWidth = hw)
                 }
@@ -442,9 +508,132 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
             EprintExpandableDrawer(
                 expanded = drawerExpanded,
                 onToggle = { drawerExpanded = !drawerExpanded; EprintHaptics.tick(view) },
-                drawerLabel = "${aspect.label} • ${rotDeg}° • ${if (flipH || flipV) "Flipped" else "Normal"}",
+                drawerLabel = "${aspect.label} • ${totalRotDeg.roundToInt()}° • H${hTiltDeg.roundToInt()}° V${vTiltDeg.roundToInt()}°",
                 expandedContent = {
-                    // Aspect Ratios
+                    // Active Interactive Slider (Horizontal -45..0..+45 | Vertical -45..0..+45 | Rotate 0..360°)
+                    if (activeSlider != CropSliderMode.NONE) {
+                        val valueLabel = when (activeSlider) {
+                            CropSliderMode.H_TILT -> "H: ${if (hTiltDeg > 0) "+" else ""}${hTiltDeg.roundToInt()}°"
+                            CropSliderMode.V_TILT -> "V: ${if (vTiltDeg > 0) "+" else ""}${vTiltDeg.roundToInt()}°"
+                            CropSliderMode.ROTATE_360 -> "${freeRotDeg.roundToInt()}°"
+                            CropSliderMode.NONE -> ""
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF13242E),
+                            border = BorderStroke(1.dp, Color(0xFF2DD4BF).copy(alpha = 0.55f))
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    valueLabel,
+                                    color = Color(0xFF2DD4BF),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.width(50.dp)
+                                )
+                                when (activeSlider) {
+                                    CropSliderMode.H_TILT -> {
+                                        Slider(
+                                            value = hTiltDeg,
+                                            onValueChange = { hTiltDeg = it; applyTransform(resetBox = false) },
+                                            valueRange = -45f..45f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color(0xFF2DD4BF),
+                                                activeTrackColor = Color(0xFF0F766E),
+                                                inactiveTrackColor = Color(0xFF284656)
+                                            ),
+                                            modifier = Modifier.weight(1f).height(28.dp)
+                                        )
+                                    }
+                                    CropSliderMode.V_TILT -> {
+                                        Slider(
+                                            value = vTiltDeg,
+                                            onValueChange = { vTiltDeg = it; applyTransform(resetBox = false) },
+                                            valueRange = -45f..45f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color(0xFF2DD4BF),
+                                                activeTrackColor = Color(0xFF0F766E),
+                                                inactiveTrackColor = Color(0xFF284656)
+                                            ),
+                                            modifier = Modifier.weight(1f).height(28.dp)
+                                        )
+                                    }
+                                    CropSliderMode.ROTATE_360 -> {
+                                        Slider(
+                                            value = freeRotDeg,
+                                            onValueChange = { freeRotDeg = it; applyTransform(resetBox = false) },
+                                            valueRange = 0f..360f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color(0xFFF59E0B),
+                                                activeTrackColor = Color(0xFFF59E0B),
+                                                inactiveTrackColor = Color(0xFF284656)
+                                            ),
+                                            modifier = Modifier.weight(1f).height(28.dp)
+                                        )
+                                    }
+                                    CropSliderMode.NONE -> Unit
+                                }
+                                Surface(
+                                    onClick = {
+                                        when (activeSlider) {
+                                            CropSliderMode.H_TILT -> hTiltDeg = 0f
+                                            CropSliderMode.V_TILT -> vTiltDeg = 0f
+                                            CropSliderMode.ROTATE_360 -> freeRotDeg = 0f
+                                            CropSliderMode.NONE -> Unit
+                                        }
+                                        applyTransform(resetBox = false)
+                                        EprintHaptics.tick(view)
+                                    },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFF1A3A4A)
+                                ) {
+                                    Text("0°", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    // Slider Toggle Buttons (Horizontal | Vertical | 0-360° Rotate)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf(CropSliderMode.H_TILT, CropSliderMode.V_TILT, CropSliderMode.ROTATE_360).forEach { mode ->
+                            val sel = activeSlider == mode
+                            Surface(
+                                onClick = {
+                                    activeSlider = if (sel) CropSliderMode.NONE else mode
+                                    EprintHaptics.tick(view)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) Color(0xFF0F766E) else Color(0xFF152A35),
+                                border = BorderStroke(1.dp, if (sel) Color(0xFF2DD4BF) else Color(0xFF284656)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = when (mode) {
+                                            CropSliderMode.H_TILT -> Icons.Default.SwapHoriz
+                                            CropSliderMode.V_TILT -> Icons.Default.SwapVert
+                                            else -> Icons.Default.Rotate90DegreesCw
+                                        },
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(mode.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    // Aspect Ratios (Free lights up teal automatically whenever a corner is dragged!)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         CropAspectOpt.entries.forEach { opt ->
                             val sel = aspect == opt
@@ -461,38 +650,45 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                             }
                         }
                     }
-                    // Rotate L / R / Flip H / Flip V / Reset
+
+                    // Rotate 90° L / R / Flip H / Flip V / Reset
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Surface(
-                            onClick = { rotDeg = (rotDeg + 270) % 360; applyTransform(); EprintHaptics.tick(view) },
+                            onClick = { stepRotDeg = (stepRotDeg + 270) % 360; applyTransform(resetBox = true); EprintHaptics.tick(view) },
                             shape = RoundedCornerShape(8.dp),
                             color = Color(0xFF152A35),
                             border = BorderStroke(1.dp, Color(0xFF284656)),
                             modifier = Modifier.weight(1f)
                         ) { Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) { Icon(Icons.Default.RotateLeft, "Left", tint = Color.White, modifier = Modifier.size(18.dp)) } }
                         Surface(
-                            onClick = { rotDeg = (rotDeg + 90) % 360; applyTransform(); EprintHaptics.tick(view) },
+                            onClick = { stepRotDeg = (stepRotDeg + 90) % 360; applyTransform(resetBox = true); EprintHaptics.tick(view) },
                             shape = RoundedCornerShape(8.dp),
                             color = Color(0xFF152A35),
                             border = BorderStroke(1.dp, Color(0xFF284656)),
                             modifier = Modifier.weight(1f)
                         ) { Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) { Icon(Icons.Default.RotateRight, "Right", tint = Color.White, modifier = Modifier.size(18.dp)) } }
                         Surface(
-                            onClick = { flipH = !flipH; applyTransform(); EprintHaptics.tick(view) },
+                            onClick = { flipH = !flipH; applyTransform(resetBox = true); EprintHaptics.tick(view) },
                             shape = RoundedCornerShape(8.dp),
                             color = if (flipH) Color(0xFF0284C7) else Color(0xFF152A35),
                             border = BorderStroke(1.dp, if (flipH) Color(0xFF7DD3FC) else Color(0xFF284656)),
                             modifier = Modifier.weight(1f)
                         ) { Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) { Text("Flip H", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) } }
                         Surface(
-                            onClick = { flipV = !flipV; applyTransform(); EprintHaptics.tick(view) },
+                            onClick = { flipV = !flipV; applyTransform(resetBox = true); EprintHaptics.tick(view) },
                             shape = RoundedCornerShape(8.dp),
                             color = if (flipV) Color(0xFF0284C7) else Color(0xFF152A35),
                             border = BorderStroke(1.dp, if (flipV) Color(0xFF7DD3FC) else Color(0xFF284656)),
                             modifier = Modifier.weight(1f)
                         ) { Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) { Text("Flip V", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) } }
                         Surface(
-                            onClick = { rotDeg = 0; flipH = false; flipV = false; aspect = CropAspectOpt.FREE; applyTransform(); EprintHaptics.tick(view) },
+                            onClick = {
+                                stepRotDeg = 0; freeRotDeg = 0f; hTiltDeg = 0f; vTiltDeg = 0f
+                                flipH = false; flipV = false; aspect = CropAspectOpt.FREE
+                                activeSlider = CropSliderMode.NONE
+                                applyTransform(resetBox = true)
+                                EprintHaptics.tick(view)
+                            },
                             shape = RoundedCornerShape(8.dp),
                             color = Color(0xFF152A35),
                             border = BorderStroke(1.dp, Color(0xFF284656)),

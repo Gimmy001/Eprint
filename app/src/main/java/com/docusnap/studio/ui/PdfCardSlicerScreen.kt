@@ -203,7 +203,7 @@ fun PdfCardSlicerScreen(
         val bmp = pageBmp ?: return
         if (frontCorners.size != 4 || backCorners.size != 4) return
         if (!isConvex(frontCorners) || !isConvex(backCorners)) {
-            Toast.makeText(ctx, "Corners are crossed — drag them into a box shape.", Toast.LENGTH_SHORT).show()
+            EprintNotifier.notifyError("Invalid corners")
             return
         }
         isBusy = true

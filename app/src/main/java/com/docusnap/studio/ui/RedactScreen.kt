@@ -218,18 +218,10 @@ fun RedactScreen(onBack: () -> Unit) {
                         ).show()
                     }
                     res.mlKitFailed -> {
-                        Toast.makeText(
-                            ctx,
-                            "Auto scanner preparing — turn internet ON briefly once, or drag boxes manually.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        EprintNotifier.notifyError("Scanner offline")
                     }
                     else -> {
-                        Toast.makeText(
-                            ctx,
-                            "No QR/ID number auto-found — drag a box directly over any info to hide it.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        EprintNotifier.notifyError("No QR/ID found")
                     }
                 }
             }

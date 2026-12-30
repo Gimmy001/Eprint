@@ -831,7 +831,7 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                             }
                             ctx.startActivity(Intent.createChooser(intent, "Open with"))
                         } catch (_: Exception) {
-                            Toast.makeText(ctx, "No app found to open this file.", Toast.LENGTH_SHORT).show()
+                            EprintNotifier.notifyError("No app found")
                         }
                     },
                     shape = RoundedCornerShape(14.dp),

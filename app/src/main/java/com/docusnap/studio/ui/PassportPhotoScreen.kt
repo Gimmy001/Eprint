@@ -359,7 +359,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                         }
                     } else {
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(ctx, "Could not detect person. Try a clearer photo.", Toast.LENGTH_SHORT).show()
+                            EprintNotifier.notifyError("No person found")
                             isProcessing = false
                         }
                     }

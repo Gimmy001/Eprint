@@ -90,7 +90,7 @@ object EprintShareHelper {
             }
             ctx.startActivity(Intent.createChooser(intent, chooserTitle))
         } catch (e: Exception) {
-            Toast.makeText(ctx, "Could not share: ${e.message}", Toast.LENGTH_SHORT).show()
+            EprintNotifier.notifyError("Share failed")
         }
     }
 
@@ -103,7 +103,7 @@ object EprintShareHelper {
             }
             ctx.startActivity(Intent.createChooser(intent, chooserTitle))
         } catch (e: Exception) {
-            Toast.makeText(ctx, "Could not share: ${e.message}", Toast.LENGTH_SHORT).show()
+            EprintNotifier.notifyError("Share failed")
         }
     }
 
@@ -115,7 +115,7 @@ object EprintShareHelper {
             }
             ctx.startActivity(Intent.createChooser(intent, "Open with"))
         } catch (_: Exception) {
-            Toast.makeText(ctx, "No app found to open this file.", Toast.LENGTH_SHORT).show()
+            EprintNotifier.notifyError("No app found")
         }
     }
 }

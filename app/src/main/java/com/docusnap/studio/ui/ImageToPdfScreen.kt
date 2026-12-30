@@ -231,7 +231,7 @@ fun ImageToPdfScreen(onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not save PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Save failed")
                 }
             }
         }
@@ -254,7 +254,7 @@ fun ImageToPdfScreen(onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not share: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Share failed")
                 }
             }
         }

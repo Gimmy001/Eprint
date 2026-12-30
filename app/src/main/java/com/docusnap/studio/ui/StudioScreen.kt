@@ -78,7 +78,7 @@ fun StudioScreen(
             if (savedOk) {
                 EprintNotifier.notifySaved(isPdf = pdf)
             } else {
-                Toast.makeText(ctx, "Could not save. Check free storage and try again.", Toast.LENGTH_LONG).show()
+                EprintNotifier.notifyError("Save failed")
             }
         }
     }

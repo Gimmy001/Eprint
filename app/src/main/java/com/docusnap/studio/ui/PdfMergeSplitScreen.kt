@@ -220,7 +220,7 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false; showPwDialog = false
-                    Toast.makeText(ctx, "Could not read PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Cannot read PDF")
                 }
             }
         }
@@ -229,12 +229,14 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
     val multiPdfPicker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
             scope.launch(Dispatchers.IO) {
-                uris.forEach { uri ->
+                uris.forEachIndexed { idx, uri ->
                     try {
-                        val name = queryDisplayName(ctx, uri, "Document.pdf")
-                        val tmp = PdfCardSlicerEngine.copyUriToTempPdf(ctx, uri, "merge")
+                        val name = queryDisplayName(ctx, uri, "Document_${idx + 1}.pdf")
+                        val tmp = PdfCardSlicerEngine.copyUriToTempPdf(ctx, uri, "merge_${System.nanoTime()}_$idx")
                         withContext(Dispatchers.Main) { ingestPdf(tmp, name, null) }
-                    } catch (_: Exception) {}
+                    } catch (_: Exception) {
+                        withContext(Dispatchers.Main) { EprintNotifier.notifyError("Cannot open PDF") }
+                    }
                 }
             }
         }
@@ -245,10 +247,10 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
             scope.launch(Dispatchers.IO) {
                 try {
                     val name = queryDisplayName(ctx, uri, "Document.pdf")
-                    val tmp = PdfCardSlicerEngine.copyUriToTempPdf(ctx, uri, "split")
+                    val tmp = PdfCardSlicerEngine.copyUriToTempPdf(ctx, uri, "split_${System.nanoTime()}")
                     withContext(Dispatchers.Main) { ingestPdf(tmp, name, null) }
                 } catch (_: Exception) {
-                    withContext(Dispatchers.Main) { Toast.makeText(ctx, "Could not open PDF.", Toast.LENGTH_SHORT).show() }
+                    withContext(Dispatchers.Main) { EprintNotifier.notifyError("Cannot open PDF") }
                 }
             }
         }
@@ -305,7 +307,7 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Export failed")
                 }
             }
         }
@@ -326,7 +328,7 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not share: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Share failed")
                 }
             }
         }

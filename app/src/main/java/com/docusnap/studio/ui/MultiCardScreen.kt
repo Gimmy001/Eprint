@@ -291,7 +291,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not save JPG: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Save failed")
                 }
             }
         }
@@ -314,7 +314,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not save PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Save failed")
                 }
             }
         }
@@ -338,7 +338,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not share PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Share failed")
                 }
             }
         }
@@ -350,7 +350,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
         try {
             MultiCardSheetEngine.printMultiPageSheet(ctx, allPages, cutLines, roundCorners, largeFill)
         } catch (e: Exception) {
-            Toast.makeText(ctx, "Print error: ${e.message}", Toast.LENGTH_SHORT).show()
+            EprintNotifier.notifyError("Print failed")
         }
     }
 
