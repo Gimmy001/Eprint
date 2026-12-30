@@ -11,6 +11,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -53,7 +54,7 @@ private val eprintTools = listOf(
     EprintTool("eaadhaar_slicer", "e-Aadhaar Slicer", "Auto-snap bottom front/back", "CSC & Print Studio", Icons.Default.ContentCut, Color(0xFF0891B2), isLive = true),
     EprintTool("epan_slicer", "e-PAN Card Slicer", "Crop NSDL / UTI e-PAN PDF", "CSC & Print Studio", Icons.Default.CreditCard, Color(0xFF0284C7), isLive = true),
     EprintTool("evoter_slicer", "e-Voter Slicer", "Auto-snap e-EPIC cards", "CSC & Print Studio", Icons.Default.HowToVote, Color(0xFF0F766E), isLive = true),
-    EprintTool("multi_card", "Multi-Card Sheet", "Multiple IDs on one A4", "CSC & Print Studio", Icons.Default.GridView, Color(0xFF0D9488)),
+    EprintTool("multi_card", "Multi-Card Sheet", "Up to 4 IDs on one A4", "CSC & Print Studio", Icons.Default.GridView, Color(0xFF0D9488), isLive = true),
     EprintTool("xerox_clean", "Xerox B&W Cleaner", "Clean faded scans & shadows", "CSC & Print Studio", Icons.Default.AutoFixHigh, Color(0xFF475569)),
     EprintTool("bill_maker", "Bill / Receipt Maker", "Clean A4 invoice PDF", "CSC & Print Studio", Icons.Default.ReceiptLong, Color(0xFF16A34A)),
 
@@ -83,6 +84,60 @@ private val eprintTools = listOf(
 )
 
 private val categoryOrder = listOf("CSC & Print Studio", "Photo & Form Studio", "PDF Suite")
+
+// Pre-computed once at startup so 120Hz scrolling allocates zero lists or brushes!
+private val groupedToolRows: List<Pair<String, List<List<EprintTool>>>> =
+    categoryOrder.map { cat -> cat to eprintTools.filter { it.category == cat }.chunked(2) }
+
+private val cardShape16 = RoundedCornerShape(16.dp)
+private val iconShape12 = RoundedCornerShape(12.dp)
+private val soonBadgeShape = RoundedCornerShape(999.dp)
+private val soonBadgeBg = Color(0xFF64748B).copy(alpha = 0.16f)
+private val glossySheenLive = Brush.verticalGradient(
+    0.0f to Color.White.copy(alpha = 0.34f),
+    0.44f to Color.White.copy(alpha = 0.08f),
+    0.50f to Color.Transparent
+)
+private val glossySheenSoon = Brush.verticalGradient(
+    0.0f to Color.White.copy(alpha = 0.22f),
+    0.44f to Color.White.copy(alpha = 0.04f),
+    0.50f to Color.Transparent
+)
+
+private data class ToolVisualCache(
+    val iconBrush: Brush,
+    val rimColor: Color,
+    val liveBorderColor: Color
+)
+
+private fun lightenFast(c: Color, amount: Float): Color = Color(
+    red = (c.red + (1f - c.red) * amount).coerceIn(0f, 1f),
+    green = (c.green + (1f - c.green) * amount).coerceIn(0f, 1f),
+    blue = (c.blue + (1f - c.blue) * amount).coerceIn(0f, 1f),
+    alpha = c.alpha
+)
+
+private fun darkenFast(c: Color, amount: Float): Color = Color(
+    red = (c.red * (1f - amount)).coerceIn(0f, 1f),
+    green = (c.green * (1f - amount)).coerceIn(0f, 1f),
+    blue = (c.blue * (1f - amount)).coerceIn(0f, 1f),
+    alpha = c.alpha
+)
+
+private val toolVisuals: Map<String, ToolVisualCache> = eprintTools.associate { tool ->
+    val base = if (tool.id == "pdf_redact") Color(0xFF00B894) else tool.iconColor
+    val top = lightenFast(base, 0.30f)
+    val bot = darkenFast(base, 0.16f)
+    val rim = lightenFast(base, 0.56f)
+    val alphaMul = if (tool.isLive) 1f else 0.78f
+    tool.id to ToolVisualCache(
+        iconBrush = Brush.linearGradient(
+            listOf(top.copy(alpha = alphaMul), base.copy(alpha = alphaMul), bot.copy(alpha = alphaMul))
+        ),
+        rimColor = rim.copy(alpha = if (tool.isLive) 0.90f else 0.48f),
+        liveBorderColor = base.copy(alpha = 0.78f)
+    )
+}
 
 private data class SavedDoc(
     val uri: Uri,
@@ -237,16 +292,15 @@ fun HomeScreen(
                     }
 
                     if (search.isNotBlank()) {
-                        items(filtered.chunked(2)) { pair ->
-                            ToolCardRow(pair, cardBg, cardBorder, isDark) { tool ->
+                        items(filtered.chunked(2), contentType = { "tool_row" }) { pair ->
+                            ToolCardRow(pair, cardBg, cardBorder) { tool ->
                                 if (tool.isLive) onOpenTool(tool.id)
                                 else Toast.makeText(ctx, "${tool.title} — coming next!", Toast.LENGTH_SHORT).show()
                             }
                         }
                     } else {
-                        categoryOrder.forEach { cat ->
-                            val catTools = eprintTools.filter { it.category == cat }
-                            item(key = "hdr_$cat") {
+                        groupedToolRows.forEach { (cat, rows) ->
+                            item(key = "hdr_$cat", contentType = "header") {
                                 Text(
                                     text = cat,
                                     fontSize = 15.sp,
@@ -255,8 +309,8 @@ fun HomeScreen(
                                     modifier = Modifier.padding(top = 6.dp)
                                 )
                             }
-                            items(catTools.chunked(2), key = { row -> "${cat}_${row.first().id}" }) { pair ->
-                                ToolCardRow(pair, cardBg, cardBorder, isDark) { tool ->
+                            items(rows, key = { row -> "${cat}_${row.first().id}" }, contentType = { "tool_row" }) { pair ->
+                                ToolCardRow(pair, cardBg, cardBorder) { tool ->
                                     if (tool.isLive) onOpenTool(tool.id)
                                     else Toast.makeText(ctx, "${tool.title} — coming next!", Toast.LENGTH_SHORT).show()
                                 }
@@ -273,42 +327,27 @@ fun HomeScreen(
     }
 }
 
-private fun lightenColor(c: Color, amount: Float): Color = Color(
-    red = (c.red + (1f - c.red) * amount).coerceIn(0f, 1f),
-    green = (c.green + (1f - c.green) * amount).coerceIn(0f, 1f),
-    blue = (c.blue + (1f - c.blue) * amount).coerceIn(0f, 1f),
-    alpha = c.alpha
-)
-
-private fun darkenColor(c: Color, amount: Float): Color = Color(
-    red = (c.red * (1f - amount)).coerceIn(0f, 1f),
-    green = (c.green * (1f - amount)).coerceIn(0f, 1f),
-    blue = (c.blue * (1f - amount)).coerceIn(0f, 1f),
-    alpha = c.alpha
-)
-
 @Composable
 private fun ToolCardRow(
     pair: List<EprintTool>,
     cardBg: Color,
     cardBorder: Color,
-    isDark: Boolean,
     onClick: (EprintTool) -> Unit
 ) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         pair.forEach { tool ->
-            val iconBase = if (tool.id == "pdf_redact") Color(0xFF00B894) else tool.iconColor
+            val vis = toolVisuals[tool.id]!!
             Surface(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(cardShape16)
                     .clickable { onClick(tool) },
-                shape = RoundedCornerShape(16.dp),
+                shape = cardShape16,
                 color = cardBg,
-                shadowElevation = if (isDark) 0.dp else 2.dp,
+                shadowElevation = 0.dp,
                 border = BorderStroke(
                     width = if (tool.isLive) 1.5.dp else 1.dp,
-                    color = if (tool.isLive) iconBase.copy(alpha = 0.78f) else cardBorder
+                    color = if (tool.isLive) vis.liveBorderColor else cardBorder
                 )
             ) {
                 Column(modifier = Modifier.padding(13.dp)) {
@@ -317,72 +356,33 @@ private fun ToolCardRow(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Top
                     ) {
-                        val iconShape = RoundedCornerShape(12.dp)
-                        val gradTop = lightenColor(iconBase, 0.30f)
-                        val gradBot = darkenColor(iconBase, 0.16f)
-                        val rimColor = lightenColor(iconBase, 0.56f)
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .then(
-                                    if (tool.isLive) {
-                                        Modifier.shadow(
-                                            elevation = 6.dp,
-                                            shape = iconShape,
-                                            ambientColor = iconBase,
-                                            spotColor = iconBase
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clip(iconShape)
-                                .background(
-                                    brush = Brush.linearGradient(
-                                        listOf(
-                                            if (tool.isLive) gradTop else gradTop.copy(alpha = 0.78f),
-                                            if (tool.isLive) iconBase else iconBase.copy(alpha = 0.78f),
-                                            if (tool.isLive) gradBot else gradBot.copy(alpha = 0.78f)
-                                        )
-                                    ),
-                                    shape = iconShape
-                                ),
+                                .clip(iconShape12)
+                                .background(vis.iconBrush, iconShape12)
+                                .border(1.25.dp, vis.rimColor, iconShape12),
                             contentAlignment = Alignment.Center
                         ) {
-                            // Subtle iOS-style top glossy glass sheen
+                            // Lightweight glossy glass top sheen (zero shadow/blur layer cost)
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            0.0f to Color.White.copy(alpha = if (tool.isLive) 0.34f else 0.22f),
-                                            0.44f to Color.White.copy(alpha = if (tool.isLive) 0.08f else 0.04f),
-                                            0.50f to Color.Transparent
-                                        )
-                                    )
+                                    .background(if (tool.isLive) glossySheenLive else glossySheenSoon)
                             )
-                            Surface(
-                                shape = iconShape,
-                                color = Color.Transparent,
-                                border = BorderStroke(
-                                    width = 1.25.dp,
-                                    color = rimColor.copy(alpha = if (tool.isLive) 0.90f else 0.48f)
-                                ),
-                                modifier = Modifier.fillMaxSize()
-                            ) {}
                             Icon(tool.icon, contentDescription = tool.title, tint = Color.White, modifier = Modifier.size(21.dp))
                         }
                         if (!tool.isLive) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color(0xFF64748B).copy(alpha = 0.16f)
+                            Box(
+                                modifier = Modifier
+                                    .background(soonBadgeBg, soonBadgeShape)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
                                 Text(
                                     text = "Soon",
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
