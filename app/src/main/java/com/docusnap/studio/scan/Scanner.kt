@@ -34,7 +34,7 @@ fun rememberScanner(onResult: (Uri) -> Unit): () -> Unit {
         GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
             .addOnSuccessListener { launcher.launch(IntentSenderRequest.Builder(it).build()) }
             .addOnFailureListener {
-                Toast.makeText(activity, "Scanner not ready. Check internet and try again.", Toast.LENGTH_LONG).show()
+                com.docusnap.studio.ui.EprintNotifier.notifyError("Scanner not ready")
             }
     }
 }

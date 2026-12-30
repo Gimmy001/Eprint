@@ -123,7 +123,7 @@ private fun App(
         try {
             then(withContext(Dispatchers.IO) { loadBitmap(ctx, uri) })
         } catch (e: Exception) {
-            Toast.makeText(ctx, "Could not open this image", Toast.LENGTH_LONG).show()
+            com.docusnap.studio.ui.EprintNotifier.notifyError("Cannot open image")
         }
     }
 

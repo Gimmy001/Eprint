@@ -104,7 +104,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
         val g = MultiCardSheetEngine.geometry(largeFill)
         if (target == SlotTarget.NEW_DOC || selectedDocId == null || rows.none { it.id == selectedDocId }) {
             if (rows.size >= MAX_MULTI_DOCS) {
-                Toast.makeText(ctx, "Max $MAX_MULTI_DOCS documents fit cleanly on A4.", Toast.LENGTH_SHORT).show()
+                EprintNotifier.notifyError("Max $MAX_MULTI_DOCS docs on A4")
                 return
             }
             val id = nextId++
@@ -135,7 +135,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                 withContext(Dispatchers.Main) { assignBitmap(bmp, pendingTarget) }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(ctx, "Could not load scanned card.", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Cannot open image")
                 }
             }
         }
@@ -149,7 +149,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     withContext(Dispatchers.Main) { croppingBitmap = bmp }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(ctx, "Could not open image.", Toast.LENGTH_SHORT).show()
+                        EprintNotifier.notifyError("Cannot open image")
                     }
                 }
             }
@@ -190,7 +190,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                         }
                         assignBitmap(frontBmp, SlotTarget.NEW_DOC, secondBack = backBmp, customLabel = lbl)
                     } else {
-                        Toast.makeText(ctx, "Could not auto-slice PDF. Try Gallery Crop.", Toast.LENGTH_SHORT).show()
+                        EprintNotifier.notifyError("Auto-slice failed")
                     }
                 }
             } catch (_: PdfPasswordRequiredException) {
@@ -210,7 +210,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     showPasswordDialog = false
-                    Toast.makeText(ctx, "Could not read PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Cannot open PDF")
                 }
             }
         }
@@ -227,7 +227,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
                         isBusy = false
-                        Toast.makeText(ctx, "Could not open selected PDF.", Toast.LENGTH_SHORT).show()
+                        EprintNotifier.notifyError("Cannot open PDF")
                     }
                 }
             }
@@ -247,7 +247,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
 
     fun addSheet() {
         if (sheets.size >= MAX_MULTI_SHEETS) {
-            Toast.makeText(ctx, "Max $MAX_MULTI_SHEETS sheets allowed.", Toast.LENGTH_SHORT).show()
+            EprintNotifier.notifyError("Max $MAX_MULTI_SHEETS sheets")
             return
         }
         sheets.add(mutableStateListOf())

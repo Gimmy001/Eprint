@@ -175,7 +175,7 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                             isProcessing = false
                             // Immediately unlock editing in Magic mode so user can refine freely
                             mode = BgMode.MAGIC
-                            Toast.makeText(ctx, "AI cutout done — edit freely with Magic, Manual or Repair.", Toast.LENGTH_SHORT).show()
+                            EprintNotifier.notifyInfo("AI cutout done")
                         }
                     } else {
                         snap.recycle()
@@ -189,11 +189,7 @@ fun BgRemoverScreen(onBack: () -> Unit) {
             }
             .addOnFailureListener {
                 snap.recycle()
-                Toast.makeText(
-                    ctx,
-                    "AI model preparing — keep internet ON briefly once, then tap Run AI again.",
-                    Toast.LENGTH_LONG
-                ).show()
+                EprintNotifier.notifyError("AI model offline")
                 isProcessing = false
                 segmenter.close()
             }
@@ -257,7 +253,7 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                     }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(ctx, "Could not open this photo.", Toast.LENGTH_SHORT).show()
+                        EprintNotifier.notifyError("Cannot open image")
                         isProcessing = false
                     }
                 }
@@ -280,7 +276,7 @@ fun BgRemoverScreen(onBack: () -> Unit) {
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     isProcessing = false
-                    Toast.makeText(ctx, "Could not save file. Check storage space.", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Save failed")
                 }
             }
         }

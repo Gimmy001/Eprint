@@ -163,7 +163,7 @@ fun PdfCardSlicerScreen(
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not open PDF: ${e.message}", Toast.LENGTH_LONG).show()
+                    EprintNotifier.notifyError("Cannot open PDF")
                 }
             }
         }
@@ -183,7 +183,7 @@ fun PdfCardSlicerScreen(
                 }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(ctx, "Could not load page.", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Cannot load page")
                     isBusy = false
                 }
             }
@@ -245,7 +245,7 @@ fun PdfCardSlicerScreen(
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
                         isBusy = false
-                        Toast.makeText(ctx, "Could not read selected PDF.", Toast.LENGTH_SHORT).show()
+                        EprintNotifier.notifyError("Cannot open PDF")
                     }
                 }
             }
@@ -276,7 +276,7 @@ fun PdfCardSlicerScreen(
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
                         isBusy = false
-                        Toast.makeText(ctx, "Could not open image.", Toast.LENGTH_SHORT).show()
+                        EprintNotifier.notifyError("Cannot open image")
                     }
                 }
             }
@@ -347,11 +347,7 @@ fun PdfCardSlicerScreen(
                 Surface(
                     onClick = {
                         crosshairQuadLoupe = !crosshairQuadLoupe
-                        Toast.makeText(
-                            ctx,
-                            if (crosshairQuadLoupe) "Lens: + Corner Lines" else "Lens: Round Corner",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        EprintNotifier.notifyInfo(if (crosshairQuadLoupe) "Lens: + Lines" else "Lens: Round")
                     },
                     shape = RoundedCornerShape(10.dp),
                     color = if (crosshairQuadLoupe) Color(0xFF0F766E) else Color(0xFF142631),
@@ -688,7 +684,7 @@ fun PdfCardSlicerScreen(
                                 val bmp = pageBmp ?: return@Surface
                                 val (f, b) = PdfCardSlicerEngine.detectCardQuads(bmp, cardType)
                                 frontCorners = f; backCorners = b
-                                Toast.makeText(ctx, "Auto-snapped Front & Back!", Toast.LENGTH_SHORT).show()
+                                EprintNotifier.notifyInfo("Front & Back snapped")
                             },
                             shape = RoundedCornerShape(9.dp),
                             color = Color(0xFF0F766E),

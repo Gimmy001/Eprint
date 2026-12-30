@@ -289,7 +289,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                 }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(ctx, "Could not open this photo.", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Cannot open image")
                     isProcessing = false
                 }
             }
@@ -312,7 +312,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
             cameraUri = uri
             cameraLauncher.launch(uri)
         } catch (_: Exception) {
-            Toast.makeText(ctx, "Could not open camera on this device.", Toast.LENGTH_SHORT).show()
+            EprintNotifier.notifyError("Camera unavailable")
         }
     }
 
@@ -355,7 +355,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                             smoothedFg = sm
                             bgRemoved = true
                             isProcessing = false
-                            Toast.makeText(ctx, "Background removed! Pick Smooth level, BG color or Enhance.", Toast.LENGTH_SHORT).show()
+                            EprintNotifier.notifyInfo("Background removed")
                         }
                     } else {
                         withContext(Dispatchers.Main) {
@@ -367,11 +367,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                 }
             }
             .addOnFailureListener {
-                Toast.makeText(
-                    ctx,
-                    "AI model preparing — keep internet ON briefly once, then tap AI Remove BG again.",
-                    Toast.LENGTH_LONG
-                ).show()
+                EprintNotifier.notifyError("AI model offline")
                 isProcessing = false
                 segmenter.close()
             }
@@ -527,7 +523,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isProcessing = false
-                    Toast.makeText(ctx, "Could not save JPG: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Save JPG failed")
                 }
             }
         }
@@ -550,7 +546,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isProcessing = false
-                    Toast.makeText(ctx, "Could not save PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Save PDF failed")
                 }
             }
         }
@@ -564,7 +560,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                 selectedDpi, selectedBgColor, selectedStrokeColor, strokeWidthVal, cutLines
             )
         } catch (e: Exception) {
-            Toast.makeText(ctx, "Print error: ${e.message}", Toast.LENGTH_SHORT).show()
+            EprintNotifier.notifyError("Print failed")
         }
     }
 
@@ -1718,11 +1714,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                                             if (sheetCount < sheetType.maxCount) {
                                                 sheetCount = (sheetCount + sheetType.cols).coerceAtMost(sheetType.maxCount)
                                             } else {
-                                                Toast.makeText(
-                                                    ctx,
-                                                    "Max ${sheetType.maxCount} photos fit on A4 (${sheetType.label})",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                                EprintNotifier.notifyError("Max ${sheetType.maxCount} photos")
                                             }
                                         },
                                         shape = RoundedCornerShape(8.dp),

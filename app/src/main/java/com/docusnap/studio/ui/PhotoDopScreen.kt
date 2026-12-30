@@ -253,7 +253,7 @@ fun PhotoDopScreen(onBack: () -> Unit) {
                 }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(ctx, "Could not open photo.", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Cannot open photo")
                 }
             }
         }
@@ -275,7 +275,7 @@ fun PhotoDopScreen(onBack: () -> Unit) {
             cameraUri = uri
             cameraLauncher.launch(uri)
         } catch (_: Exception) {
-            Toast.makeText(ctx, "Could not open camera on this device.", Toast.LENGTH_SHORT).show()
+            EprintNotifier.notifyError("Camera unavailable")
         }
     }
 

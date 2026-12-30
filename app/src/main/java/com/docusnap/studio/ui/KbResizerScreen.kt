@@ -117,7 +117,7 @@ fun KbResizerScreen(onBack: () -> Unit) {
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not open this image.", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Cannot open image")
                 }
             }
         }
@@ -139,7 +139,7 @@ fun KbResizerScreen(onBack: () -> Unit) {
             cameraUri = uri
             cameraLauncher.launch(uri)
         } catch (_: Exception) {
-            Toast.makeText(ctx, "Could not open camera on this device.", Toast.LENGTH_SHORT).show()
+            EprintNotifier.notifyError("Camera unavailable")
         }
     }
 

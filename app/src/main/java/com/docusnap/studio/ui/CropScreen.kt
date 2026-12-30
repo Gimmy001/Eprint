@@ -111,11 +111,9 @@ fun CropScreen(source: Bitmap, onCancel: () -> Unit, onAuto: () -> Unit, onDone:
                 Surface(
                     onClick = {
                         crosshairQuadLoupe = !crosshairQuadLoupe
-                        Toast.makeText(
-                            ctx,
-                            if (crosshairQuadLoupe) "Lens: + Corner Lines" else "Lens: Round Corner",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        EprintNotifier.notifyInfo(
+                            if (crosshairQuadLoupe) "Lens: + Corner Lines" else "Lens: Round Corner"
+                        )
                     },
                     shape = RoundedCornerShape(10.dp),
                     color = if (crosshairQuadLoupe) Color(0xFF0F766E) else colors.surfaceVariant,
@@ -183,7 +181,7 @@ fun CropScreen(source: Bitmap, onCancel: () -> Unit, onAuto: () -> Unit, onDone:
                         modifier = Modifier.weight(1.25f),
                         onClick = {
                             if (!isConvex(corners)) {
-                                Toast.makeText(ctx, "Corners are crossed. Drag them into a box shape.", Toast.LENGTH_SHORT).show()
+                                EprintNotifier.notifyError("Invalid corners")
                             } else {
                                 busy = true
                                 scope.launch { onDone(withContext(Dispatchers.Default) { warp(img, corners, filters[filter].second) }) }

@@ -54,13 +54,17 @@ data class EprintBannerEvent(
 
 data class EprintErrorEvent(
     val id: Long,
-    val message: String
+    val message: String,
+    val isError: Boolean = true
 )
 
 /**
  * Global lightweight notifier:
  * - Top: iOS-style translucent teal glossy glass pill for Image & PDF saves (tap to open!).
- * - Bottom: translucent dark-coral/ruby glossy glass pill for short, crisp error messages.
+ * - Bottom: translucent glass pill for ALL in-app notifications:
+ *   - notifyError() -> ruby-coral glass pill
+ *   - notifyInfo()  -> teal glass pill
+ * Replaces 100% of Android system Toasts cleanly with zero hacks.
  */
 object EprintNotifier {
     internal var current by mutableStateOf<EprintBannerEvent?>(null)
@@ -98,7 +102,17 @@ object EprintNotifier {
         errCounter += 1L
         currentError = EprintErrorEvent(
             id = errCounter,
-            message = shortMessage.trim().take(48)
+            message = shortMessage.trim().take(52),
+            isError = true
+        )
+    }
+
+    fun notifyInfo(shortMessage: String) {
+        errCounter += 1L
+        currentError = EprintErrorEvent(
+            id = errCounter,
+            message = shortMessage.trim().take(52),
+            isError = false
         )
     }
 
@@ -302,25 +316,39 @@ fun EprintGlassBannerHost() {
             ) {
                 val err = shownErr ?: return@AnimatedVisibility
                 val shape = RoundedCornerShape(999.dp)
+                val isErr = err.isError
+                val borderBrush = if (isErr) {
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.48f),
+                            Color(0xFFFCA5A5).copy(alpha = 0.35f),
+                            Color(0xFF991B1B).copy(alpha = 0.28f)
+                        )
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.56f),
+                            Color(0xFF5EEAD4).copy(alpha = 0.38f),
+                            Color(0xFF0F766E).copy(alpha = 0.25f)
+                        )
+                    )
+                }
+                val bgBrush = if (isErr) {
+                    Brush.verticalGradient(listOf(Color(0xD87F1D1D), Color(0xCC450A0A)))
+                } else {
+                    Brush.verticalGradient(listOf(Color(0xD60D9488), Color(0xCC0F766E)))
+                }
                 Surface(
                     shape = shape,
                     color = Color.Transparent,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.48f),
-                                Color(0xFFFCA5A5).copy(alpha = 0.35f),
-                                Color(0xFF991B1B).copy(alpha = 0.28f)
-                            )
-                        )
-                    ),
+                    border = BorderStroke(width = 1.dp, brush = borderBrush),
                     modifier = Modifier
                         .shadow(
                             elevation = 12.dp,
                             shape = shape,
-                            ambientColor = Color(0xFFEF4444),
-                            spotColor = Color(0xFF7F1D1D)
+                            ambientColor = if (isErr) Color(0xFFEF4444) else Color(0xFF14B8A6),
+                            spotColor = if (isErr) Color(0xFF7F1D1D) else Color(0xFF0F766E)
                         )
                         .clip(shape)
                         .clickable(
@@ -328,19 +356,13 @@ fun EprintGlassBannerHost() {
                             indication = null
                         ) { errVisible = false }
                 ) {
-                    Box(
-                        modifier = Modifier.background(
-                            brush = Brush.verticalGradient(
-                                listOf(Color(0xD87F1D1D), Color(0xCC450A0A))
-                            )
-                        )
-                    ) {
+                    Box(modifier = Modifier.background(brush = bgBrush)) {
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        0.0f to Color.White.copy(alpha = 0.24f),
+                                        0.0f to Color.White.copy(alpha = 0.26f),
                                         0.48f to Color.Transparent
                                     )
                                 )
@@ -351,9 +373,9 @@ fun EprintGlassBannerHost() {
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.ErrorOutline,
+                                imageVector = if (isErr) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
                                 contentDescription = null,
-                                tint = Color(0xFFFECACA),
+                                tint = if (isErr) Color(0xFFFECACA) else Color.White,
                                 modifier = Modifier.size(17.dp)
                             )
                             Text(

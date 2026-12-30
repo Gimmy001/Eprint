@@ -195,11 +195,9 @@ fun HomeScreen(
                     (ctx as? Activity)?.finish()
                 } else {
                     lastBackPress = now
-                    Toast.makeText(
-                        ctx,
-                        EprintLang.t("Press back again to exit", "बाहर जाने के लिए फिर से बैक दबाएं"),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    EprintNotifier.notifyInfo(
+                        EprintLang.t("Press back again to exit", "बाहर जाने के लिए फिर से बैक दबाएं")
+                    )
                 }
             }
         }
@@ -377,7 +375,7 @@ fun HomeScreen(
                         items(filtered.chunked(2), contentType = { "tool_row" }) { pair ->
                             ToolCardRow(pair, cardBg, cardBorder) { tool ->
                                 if (tool.isLive) openToolTracked(tool.id)
-                                else Toast.makeText(ctx, "${tool.title} — coming next!", Toast.LENGTH_SHORT).show()
+                                else EprintNotifier.notifyInfo(EprintLang.t("Coming soon", "जल्द आ रहा है"))
                             }
                         }
                     } else {
@@ -400,7 +398,7 @@ fun HomeScreen(
                             items(rows, key = { row -> "${cat}_${row.first().id}" }, contentType = { "tool_row" }) { pair ->
                                 ToolCardRow(pair, cardBg, cardBorder) { tool ->
                                     if (tool.isLive) openToolTracked(tool.id)
-                                    else Toast.makeText(ctx, "${tool.title} — coming next!", Toast.LENGTH_SHORT).show()
+                                    else EprintNotifier.notifyInfo(EprintLang.t("Coming soon", "जल्द आ रहा है"))
                                 }
                             }
                         }
@@ -754,7 +752,7 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
         prefs.edit().putStringSet("hidden_my_files", updated).apply()
         hiddenUris = updated
         clearAppTempCache(ctx)
-        Toast.makeText(ctx, "Removed from list (Gallery safe)", Toast.LENGTH_SHORT).show()
+        EprintNotifier.notifyInfo("Removed from list")
     }
 
     fun clearAllFromListAndCache() {
@@ -764,7 +762,7 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
         hiddenUris = updated
         clearAppTempCache(ctx)
         showClearDialog = false
-        Toast.makeText(ctx, "List & app cache cleared (Gallery safe)", Toast.LENGTH_SHORT).show()
+        EprintNotifier.notifyInfo("List & cache cleared")
     }
 
     LazyColumn(
@@ -872,28 +870,59 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
     }
 
     if (showClearDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            title = { Text("Clear App List & Cache?", fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "This clears all items from Eprint's My Files list and frees temporary app cache.\n\nYour saved photos & PDFs in Phone Gallery and Download folder will stay 100% SAFE."
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showClearDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xF00D1E28),
+                border = BorderStroke(
+                    width = 1.2.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF5EEAD4).copy(alpha = 0.55f),
+                            Color(0xFF1E3947)
+                        )
+                    )
                 )
-            },
-            confirmButton = {
-                Button(
-                    onClick = { clearAllFromListAndCache() },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444), contentColor = Color.White)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Clear All", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
-                    Text("Cancel")
+                    Text(
+                        "Clear App List & Cache?",
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 17.sp
+                    )
+                    Text(
+                        "This clears all items from Eprint's My Files list and frees temporary app cache.\n\nYour saved photos & PDFs in Phone Gallery and Download folder will stay 100% SAFE.",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 12.5.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showClearDialog = false },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFF2DD4BF).copy(alpha = 0.6f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Cancel", color = Color(0xFF2DD4BF), fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = { clearAllFromListAndCache() },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Clear All", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 }
 

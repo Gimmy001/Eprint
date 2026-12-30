@@ -276,7 +276,7 @@ fun PhotoSignScreen(onBack: () -> Unit) {
                     }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(ctx, "Could not open photo.", Toast.LENGTH_SHORT).show()
+                        EprintNotifier.notifyError("Cannot open photo")
                     }
                 }
             }
@@ -294,7 +294,7 @@ fun PhotoSignScreen(onBack: () -> Unit) {
                     }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(ctx, "Could not open signature.", Toast.LENGTH_SHORT).show()
+                        EprintNotifier.notifyError("Cannot open sign")
                     }
                 }
             }

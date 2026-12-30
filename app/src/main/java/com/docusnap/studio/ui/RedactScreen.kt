@@ -167,7 +167,7 @@ fun RedactScreen(onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not open PDF: ${e.message}", Toast.LENGTH_LONG).show()
+                    EprintNotifier.notifyError("Cannot open PDF")
                 }
             }
         }
@@ -187,7 +187,7 @@ fun RedactScreen(onBack: () -> Unit) {
                 }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(ctx, "Could not load page.", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Cannot load page")
                     isBusy = false
                 }
             }
@@ -211,11 +211,7 @@ fun RedactScreen(onBack: () -> Unit) {
                         pushUndo(regions)
                         regions = regions + res.regions
                         nextRegionId = (res.regions.maxOfOrNull { it.id } ?: startId) + 1
-                        Toast.makeText(
-                            ctx,
-                            "Hidden ${res.regions.size} item(s)! Draw extra boxes manually if needed.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        EprintNotifier.notifyInfo("Hidden ${res.regions.size} item(s)")
                     }
                     res.mlKitFailed -> {
                         EprintNotifier.notifyError("Scanner offline")
@@ -247,7 +243,7 @@ fun RedactScreen(onBack: () -> Unit) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    Toast.makeText(ctx, "Could not save: ${e.message}", Toast.LENGTH_SHORT).show()
+                    EprintNotifier.notifyError("Save failed")
                 }
             }
         }
@@ -267,7 +263,7 @@ fun RedactScreen(onBack: () -> Unit) {
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
                         isBusy = false
-                        Toast.makeText(ctx, "Could not read selected PDF.", Toast.LENGTH_SHORT).show()
+                        EprintNotifier.notifyError("Cannot open PDF")
                     }
                 }
             }
@@ -298,7 +294,7 @@ fun RedactScreen(onBack: () -> Unit) {
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
                         isBusy = false
-                        Toast.makeText(ctx, "Could not open image.", Toast.LENGTH_SHORT).show()
+                        EprintNotifier.notifyError("Cannot open image")
                     }
                 }
             }
