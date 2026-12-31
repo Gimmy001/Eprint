@@ -70,18 +70,18 @@ private val eprintTools = listOf(
     EprintTool("qr_studio", "QR Code Studio", "Generate & live camera scan", "Photo & Form Studio", Icons.Default.QrCode2, Color(0xFF8B5CF6)),
 
     // PDF Suite
-    EprintTool("pdf_unlock", "Unlock PDF", "Remove e-Aadhaar password", "PDF Suite", Icons.Default.LockOpen, Color(0xFFF59E0B)),
-    EprintTool("pdf_lock", "Protect PDF", "Encrypt with password", "PDF Suite", Icons.Default.Lock, Color(0xFFD97706)),
-    EprintTool("pdf_compress", "Compress PDF", "Vector-sharp smaller size", "PDF Suite", Icons.Default.Compress, Color(0xFFEF4444)),
-    EprintTool("img_to_pdf", "Image to PDF", "300 DPI A4 PDF builder", "PDF Suite", Icons.Default.PictureAsPdf, Color(0xFFDC2626), isLive = true),
-    EprintTool("pdf_to_img", "PDF to HD Images", "Export 300 DPI pages", "PDF Suite", Icons.Default.Image, Color(0xFFE11D48)),
+    EprintTool("pdf_unlock", "Unlock PDF", "Remove e-Aadhaar password", "PDF Suite", Icons.Default.LockOpen, Color(0xFFF59E0B), isLive = true),
+    EprintTool("pdf_lock", "Protect PDF", "Encrypt with password", "PDF Suite", Icons.Default.Lock, Color(0xFFD97706), isLive = true),
+    EprintTool("pdf_compress", "Compress PDF", "Vector-sharp smaller size", "PDF Suite", Icons.Default.Compress, Color(0xFFEF4444), isLive = true),
+    EprintTool("img_to_pdf", "Image to PDF", "HD lossless A4 PDF builder", "PDF Suite", Icons.Default.PictureAsPdf, Color(0xFFDC2626), isLive = true),
+    EprintTool("pdf_to_img", "PDF to HD Images", "Export 300–1200 DPI pages", "PDF Suite", Icons.Default.Image, Color(0xFFE11D48), isLive = true),
     EprintTool("pdf_merge", "Merge PDFs", "Combine & reorder PDFs", "PDF Suite", Icons.Default.CallMerge, Color(0xFFEA580C), isLive = true),
     EprintTool("pdf_split", "Split / Extract", "Save selected pages", "PDF Suite", Icons.Default.CallSplit, Color(0xFFF97316), isLive = true),
-    EprintTool("pdf_sign", "Sign PDF", "Pad, resize, rotate & place", "PDF Suite", Icons.Default.Draw, Color(0xFF2563EB)),
+    EprintTool("pdf_sign", "Sign PDF", "Pad, resize, rotate & place", "PDF Suite", Icons.Default.Draw, Color(0xFF2563EB), isLive = true),
     EprintTool("pdf_redact", "Mask & Blur Your Documents", "Auto & manual blur/pixelate/white", "PDF Suite", Icons.Default.Security, Color(0xFF00B894), isLive = true),
-    EprintTool("pdf_rotate", "Rotate & Reorder", "Turn, sort or drop pages", "PDF Suite", Icons.Default.RotateRight, Color(0xFFB45309)),
-    EprintTool("pdf_watermark", "Page No. & Watermark", "Number pages & text mark", "PDF Suite", Icons.Default.TextFields, Color(0xFF6366F1)),
-    EprintTool("pdf_reader", "Fast PDF Reader", "Open, zoom & read PDFs", "PDF Suite", Icons.Default.MenuBook, Color(0xFF0F766E))
+    EprintTool("pdf_rotate", "Rotate & Reorder", "Turn, sort or drop pages", "PDF Suite", Icons.Default.RotateRight, Color(0xFFB45309), isLive = true),
+    EprintTool("pdf_watermark", "Page No. & Watermark", "Number pages & text mark", "PDF Suite", Icons.Default.TextFields, Color(0xFF6366F1), isLive = true),
+    EprintTool("pdf_reader", "Fast PDF Reader", "Open, zoom & read PDFs", "PDF Suite", Icons.Default.MenuBook, Color(0xFF0F766E), isLive = true)
 )
 
 private val categoryOrder = listOf("CSC & Print Studio", "Photo & Form Studio", "PDF Suite")

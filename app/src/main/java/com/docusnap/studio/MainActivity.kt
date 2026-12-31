@@ -38,7 +38,15 @@ import com.docusnap.studio.ui.MultiCardScreen
 import com.docusnap.studio.ui.PassportPhotoScreen
 import com.docusnap.studio.ui.PdfCardSlicerScreen
 import com.docusnap.studio.ui.PdfCombineMode
+import com.docusnap.studio.ui.PdfCompressScreen
 import com.docusnap.studio.ui.PdfMergeSplitScreen
+import com.docusnap.studio.ui.PdfOrganizeScreen
+import com.docusnap.studio.ui.PdfReaderScreen
+import com.docusnap.studio.ui.PdfSecurityMode
+import com.docusnap.studio.ui.PdfSecurityScreen
+import com.docusnap.studio.ui.PdfSignScreen
+import com.docusnap.studio.ui.PdfToImagesScreen
+import com.docusnap.studio.ui.PdfWatermarkScreen
 import com.docusnap.studio.ui.PhotoDopScreen
 import com.docusnap.studio.ui.PhotoSignScreen
 import com.docusnap.studio.ui.RedactScreen
@@ -213,6 +221,30 @@ private fun App(
         }
         activeTool == "crop_rotate" -> {
             FreeCropRotateScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "pdf_unlock" -> {
+            PdfSecurityScreen(PdfSecurityMode.UNLOCK, onBack = { activeTool = "home" })
+        }
+        activeTool == "pdf_lock" -> {
+            PdfSecurityScreen(PdfSecurityMode.PROTECT, onBack = { activeTool = "home" })
+        }
+        activeTool == "pdf_compress" -> {
+            PdfCompressScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "pdf_to_img" -> {
+            PdfToImagesScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "pdf_sign" -> {
+            PdfSignScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "pdf_rotate" -> {
+            PdfOrganizeScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "pdf_watermark" -> {
+            PdfWatermarkScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "pdf_reader" -> {
+            PdfReaderScreen(onBack = { activeTool = "home" })
         }
         else -> {
             holder.SaveableStateProvider("home") {
