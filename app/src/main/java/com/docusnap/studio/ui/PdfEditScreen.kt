@@ -97,15 +97,15 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// ==================== FONT LIBRARY (12 FREE OFFLINE GOOGLE FONTS — HINDI + ENGLISH) ====================
+// ==================== FONT LIBRARY (22 REAL PDF-STANDARD ENGLISH OFFLINE FONTS) ====================
 
 private enum class FontCategory(val label: String) {
     ALL("All"),
-    HINDI("Hindi"),
-    MODERN("Modern"),
+    SANS("Sans"),
+    BOLD("Bold"),
+    ITALIC("Italic"),
     SERIF("Serif"),
-    MONO("Mono"),
-    SCRIPT("Script")
+    MONO("Mono")
 }
 
 private enum class EditFontFamily(
@@ -115,18 +115,28 @@ private enum class EditFontFamily(
     val categories: Set<FontCategory>,
     val sample: String = "Abc"
 ) {
-    POPPINS("Poppins", "fonts/poppins_regular.ttf", "fonts/poppins_bold.ttf", setOf(FontCategory.MODERN, FontCategory.HINDI), "Aa अआ"),
-    HIND("Hind", "fonts/hind_regular.ttf", null, setOf(FontCategory.HINDI, FontCategory.MODERN), "हिंदी Aa"),
-    MARTEL("Martel", "fonts/martel_regular.ttf", null, setOf(FontCategory.HINDI, FontCategory.SERIF), "हिन्दी Aa"),
-    TIRO("Tiro Hindi", "fonts/tiro_devanagari.ttf", null, setOf(FontCategory.HINDI, FontCategory.SERIF), "देवनागरी"),
-    KALAM("Kalam", "fonts/kalam_regular.ttf", null, setOf(FontCategory.HINDI, FontCategory.SCRIPT), "कलम Abc"),
-    BARLOW("Barlow", "fonts/barlow_regular.ttf", null, setOf(FontCategory.MODERN), "Corporate"),
-    BEBAS("Bebas Neue", "fonts/bebas_neue.ttf", null, setOf(FontCategory.MODERN), "HEADING"),
-    DM_SERIF("DM Serif", "fonts/dm_serif.ttf", null, setOf(FontCategory.SERIF), "Editorial"),
+    POPPINS_REG("Poppins", "fonts/poppins_regular.ttf", "fonts/poppins_bold.ttf", setOf(FontCategory.SANS), "Abc 123"),
+    POPPINS_LIGHT("Pop Light", "fonts/poppins_light.ttf", "fonts/poppins_regular.ttf", setOf(FontCategory.SANS), "Light"),
+    POPPINS_MED("Pop Med", "fonts/poppins_medium.ttf", "fonts/poppins_bold.ttf", setOf(FontCategory.SANS), "Medium"),
+    POPPINS_SEMI("Pop Semi", "fonts/poppins_semibold.ttf", "fonts/poppins_extrabold.ttf", setOf(FontCategory.SANS, FontCategory.BOLD), "SemiBold"),
+    POPPINS_BOLD("Pop Bold", "fonts/poppins_bold.ttf", "fonts/poppins_extrabold.ttf", setOf(FontCategory.BOLD, FontCategory.SANS), "BOLD"),
+    POPPINS_EXTRA("Pop Heavy", "fonts/poppins_extrabold.ttf", null, setOf(FontCategory.BOLD), "HEAVY"),
+    POPPINS_ITALIC("Pop Italic", "fonts/poppins_italic.ttf", "fonts/poppins_bolditalic.ttf", setOf(FontCategory.ITALIC, FontCategory.SANS), "Italic"),
+    POPPINS_BI("Pop B-It", "fonts/poppins_bolditalic.ttf", null, setOf(FontCategory.ITALIC, FontCategory.BOLD), "Bold It"),
+    BARLOW_REG("Barlow", "fonts/barlow_regular.ttf", "fonts/barlow_bold.ttf", setOf(FontCategory.SANS), "Helvetica"),
+    BARLOW_MED("Bar Med", "fonts/barlow_medium.ttf", "fonts/barlow_bold.ttf", setOf(FontCategory.SANS), "Medium"),
+    BARLOW_SEMI("Bar Semi", "fonts/barlow_semibold.ttf", "fonts/barlow_bold.ttf", setOf(FontCategory.SANS, FontCategory.BOLD), "SemiBold"),
+    BARLOW_BOLD("Bar Bold", "fonts/barlow_bold.ttf", null, setOf(FontCategory.BOLD, FontCategory.SANS), "BOLD"),
+    BARLOW_IT("Bar Italic", "fonts/barlow_italic.ttf", null, setOf(FontCategory.ITALIC, FontCategory.SANS), "Italic"),
+    BARLOW_COND("Narrow", "fonts/barlowcond_regular.ttf", "fonts/barlowcond_bold.ttf", setOf(FontCategory.SANS), "Narrow"),
+    BARLOW_COND_B("Narrow B", "fonts/barlowcond_bold.ttf", null, setOf(FontCategory.BOLD, FontCategory.SANS), "NARROW"),
+    BEBAS("Heading", "fonts/bebas_neue.ttf", null, setOf(FontCategory.BOLD), "TITLE"),
+    DM_SERIF("DM Serif", "fonts/dm_serif.ttf", null, setOf(FontCategory.SERIF, FontCategory.BOLD), "Times"),
     PRATA("Prata", "fonts/prata_serif.ttf", null, setOf(FontCategory.SERIF), "Classic"),
-    SPACE_MONO("Space Mono", "fonts/space_mono.ttf", null, setOf(FontCategory.MONO), "0123 Aa"),
-    ALLURA("Allura", "fonts/allura.ttf", null, setOf(FontCategory.SCRIPT), "Signature"),
-    ROBOTO("Clean Sans", null, null, setOf(FontCategory.MODERN), "Standard")
+    SPACE_MONO("Mono", "fonts/space_mono_reg.ttf", "fonts/space_mono_bold.ttf", setOf(FontCategory.MONO), "0123 Ab"),
+    SPACE_MONO_B("Mono Bold", "fonts/space_mono_bold.ttf", null, setOf(FontCategory.MONO, FontCategory.BOLD), "0123 AB"),
+    IBM_MONO("Plex Mono", "fonts/ibmplexmono_reg.ttf", "fonts/ibmplexmono_bold.ttf", setOf(FontCategory.MONO), "Receipt"),
+    IBM_MONO_B("Plex Bold", "fonts/ibmplexmono_bold.ttf", null, setOf(FontCategory.MONO, FontCategory.BOLD), "TOTAL 99")
 }
 
 private object PdfBundledFonts {
@@ -164,9 +174,6 @@ private object PdfBundledFonts {
     fun getBoldFileIfExists(ctx: Context, family: EditFontFamily): Typeface? {
         if (boldCache.containsKey(family)) return boldCache[family]
         val tf = family.boldAssetFile?.let { loadAsset(ctx, it) }
-            ?: if (family == EditFontFamily.ROBOTO) {
-                firstSystemFile(listOf("/system/fonts/Roboto-Bold.ttf", "/system/fonts/NotoSans-Bold.ttf"))
-            } else null
         boldCache[family] = tf
         return tf
     }
@@ -196,7 +203,7 @@ private enum class PatchDragHandle { NONE, TL, TR, BR, BL, T, B, L, R, MOVE, ROT
 private enum class EditorBarMode { NORMAL, PAGE, TEXT }
 
 private enum class ActiveSubPanel {
-    NONE, PAGE_COLOR, FONT, SIZE, TEXT_COLOR, BG_COLOR, FORMAT, SPACING, NUDGE, LAYERS
+    NONE, PAGE_COLOR, FONT, SIZE, WEIGHT, TEXT_COLOR, BG_COLOR, FORMAT, SPACING, NUDGE, LAYERS
 }
 
 private enum class ColorTarget { TEXT, BG, PAGE }
@@ -219,11 +226,12 @@ private data class PdfTextPatch(
     val useBgPatch: Boolean = true,
     val textColor: Int = AndroidColor.rgb(15, 23, 42),
     val fontSizeSp: Float = 13f,
-    val fontFamily: EditFontFamily = EditFontFamily.POPPINS,
+    val fontFamily: EditFontFamily = EditFontFamily.POPPINS_REG,
     val isBold: Boolean = false,
     val isItalic: Boolean = false,
     val isUnderline: Boolean = false,
     val isStrike: Boolean = false,
+    val strokeWeight: Float = 0f, // 0 = thin/normal, up to 6 = extra thick/bold
     val align: EditTextAlign = EditTextAlign.LEFT,
     val letterSpacingEm: Float = 0f,
     val lineSpacingMult: Float = 1.08f,
@@ -571,6 +579,37 @@ private fun applyTextCase(src: String, mode: Int): String = when (mode % 4) {
     else -> src
 }
 
+/**
+ * Detects whether a tapped existing PDF line is Bold/Heavy by sampling dark-ink density
+ * inside its bounding box. Works offline for both digital and scanned PDFs!
+ */
+private fun detectLineBoldness(bmp: Bitmap, l: Float, t: Float, r: Float, b: Float): Boolean {
+    val w = bmp.width; val h = bmp.height
+    if (w < 16 || h < 16) return false
+    val x0 = (l * w).roundToInt().coerceIn(0, w - 1)
+    val y0 = (t * h).roundToInt().coerceIn(0, h - 1)
+    val x1 = (r * w).roundToInt().coerceIn(x0 + 1, w - 1)
+    val y1 = (b * h).roundToInt().coerceIn(y0 + 1, h - 1)
+    var dark = 0
+    var total = 0
+    val stepX = ((x1 - x0) / 80).coerceAtLeast(1)
+    val stepY = ((y1 - y0) / 14).coerceAtLeast(1)
+    var y = y0
+    while (y <= y1) {
+        var x = x0
+        while (x <= x1) {
+            val c = bmp.getPixel(x, y)
+            val lum = (0.299 * ((c shr 16) and 0xFF) + 0.587 * ((c shr 8) and 0xFF) + 0.114 * (c and 0xFF))
+            if (lum < 140.0) dark++
+            total++
+            x += stepX
+        }
+        y += stepY
+    }
+    if (total == 0) return false
+    return (dark.toFloat() / total.toFloat()) >= 0.21f
+}
+
 // ==================== AUTO-SHRINK HIGH-DPI OVERLAY RENDERER ====================
 
 private fun renderPatchOverlayBitmap(
@@ -602,10 +641,18 @@ private fun renderPatchOverlayBitmap(
             isUnderlineText = patch.isUnderline
             isStrikeThruText = patch.isStrike
             letterSpacing = patch.letterSpacingEm
+            if (patch.strokeWeight > 0.05f) {
+                style = AndroidPaint.Style.FILL_AND_STROKE
+                strokeJoin = AndroidPaint.Join.ROUND
+                strokeCap = AndroidPaint.Cap.ROUND
+            } else {
+                style = AndroidPaint.Style.FILL
+            }
         }
 
         val maxSize = ((patch.fontSizeSp / 842f) * pageHeightPx.coerceAtLeast(200f)).coerceIn(6f, h * 0.92f)
         tp.textSize = maxSize
+        if (patch.strokeWeight > 0.05f) tp.strokeWidth = (patch.strokeWeight / 100f) * maxSize
         var layout = StaticLayout.Builder.obtain(patch.text, 0, patch.text.length, tp, usableW)
             .setAlignment(patch.align.androidAlign)
             .setLineSpacing(0f, patch.lineSpacingMult)
@@ -617,6 +664,7 @@ private fun renderPatchOverlayBitmap(
             for (i in 0..8) {
                 val mid = (lo + hi) * 0.5f
                 tp.textSize = mid
+                if (patch.strokeWeight > 0.05f) tp.strokeWidth = (patch.strokeWeight / 100f) * mid
                 val test = StaticLayout.Builder.obtain(patch.text, 0, patch.text.length, tp, usableW)
                     .setAlignment(patch.align.androidAlign)
                     .setLineSpacing(0f, patch.lineSpacingMult)
@@ -1354,11 +1402,22 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                             subPanel = ActiveSubPanel.NONE
                                             EprintHaptics.tick(view)
                                         } else {
-                                            // Tap blank space INSIDE page -> PAGE mode (select whole page for color/gradient!)
-                                            selectedId = null
-                                            selectedLine = null
-                                            pageSelected = true
-                                            subPanel = ActiveSubPanel.PAGE_COLOR
+                                            // Tap blank space INSIDE page:
+                                            // 1) If text/line was selected -> simply deselect it (clean Canva feel!)
+                                            // 2) If page was already selected -> toggle page off!
+                                            // 3) Otherwise -> select whole page for color/gradient!
+                                            if (selectedId != null || selectedLine != null) {
+                                                selectedId = null
+                                                selectedLine = null
+                                                pageSelected = false
+                                                subPanel = ActiveSubPanel.NONE
+                                            } else if (pageSelected) {
+                                                pageSelected = false
+                                                subPanel = ActiveSubPanel.NONE
+                                            } else {
+                                                pageSelected = true
+                                                subPanel = ActiveSubPanel.PAGE_COLOR
+                                            }
                                             EprintHaptics.tick(view)
                                         }
                                     }
@@ -1397,13 +1456,19 @@ fun PdfEditScreen(onBack: () -> Unit) {
                         val mx = (cl + cr) * 0.5f; val my = (ct + cb) * 0.5f
                         val rwi = rw.roundToInt().coerceAtLeast(8); val rhi = rh.roundToInt().coerceAtLeast(8)
 
-                        val cacheKey = "${p.id}|${p.text}|${p.bgColor}|${p.useBgPatch}|${p.textColor}|${p.fontSizeSp.roundToInt()}|${p.fontFamily.name}|${p.isBold}|${p.isItalic}|${p.isUnderline}|${p.isStrike}|${p.align.name}|${(p.letterSpacingEm * 100).roundToInt()}|${(p.lineSpacingMult * 100).roundToInt()}|$rwi|$rhi|${dh.roundToInt()}"
+                        val maxOvW = 1600
+                        val maxOvH = 1200
+                        val scaleDown = min(1f, min(maxOvW / rwi.toFloat(), maxOvH / rhi.toFloat()))
+                        val ovW = (rwi * scaleDown).roundToInt().coerceAtLeast(24)
+                        val ovH = (rhi * scaleDown).roundToInt().coerceAtLeast(16)
+                        val ovPageH = dh * scaleDown
+                        val cacheKey = "${p.id}|${p.text}|${p.bgColor}|${p.useBgPatch}|${p.textColor}|${p.fontSizeSp.roundToInt()}|${p.fontFamily.name}|${p.isBold}|${p.isItalic}|${p.isUnderline}|${p.isStrike}|${(p.strokeWeight * 10).roundToInt()}|${p.align.name}|${(p.letterSpacingEm * 100).roundToInt()}|${(p.lineSpacingMult * 100).roundToInt()}|$ovW|$ovH|${ovPageH.roundToInt()}"
                         val ov = overlayCache.getOrPut(cacheKey) {
                             if (overlayCache.size > 40) {
                                 overlayCache.values.forEach { if (!it.isRecycled) it.recycle() }
                                 overlayCache.clear()
                             }
-                            renderPatchOverlayBitmap(ctx, p, rwi, rhi, dh)
+                            renderPatchOverlayBitmap(ctx, p, ovW, ovH, ovPageH)
                         }
 
                         val isSel = p.id == selectedId
@@ -1461,20 +1526,28 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     }
                 }
 
-                // Canva-style Floating Mini Action Bar right above selected box/line!
+                // Canva-style Floating Mini Action Bar strictly ABOVE selected box/line (NEVER covers text!)
                 val floatBounds: Pair<Float, Float>? = run {
                     val baseFit = min(canvasWidthPx / bmp.width.toFloat(), canvasHeightPx / bmp.height.toFloat()) * 0.93f
                     val dw = bmp.width * baseFit * zoom; val dh = bmp.height * baseFit * zoom
-                    val imgL = (canvasWidthPx - dw) * 0.5f + pan.x
                     val imgT = (canvasHeightPx - dh) * 0.5f + pan.y
                     when {
-                        selectedPatch != null -> (imgL + (selectedPatch.left + selectedPatch.right) * 0.5f * dw) to (imgT + selectedPatch.top * dh)
-                        selectedLine != null -> (imgL + (selectedLine!!.left + selectedLine!!.right) * 0.5f * dw) to (imgT + selectedLine!!.top * dh)
+                        selectedPatch != null -> (imgT + selectedPatch.top * dh) to (imgT + selectedPatch.bottom * dh)
+                        selectedLine != null -> (imgT + selectedLine!!.top * dh) to (imgT + selectedLine!!.bottom * dh)
                         else -> null
                     }
                 }
                 if (floatBounds != null && resizingBadge == null && eyedropperTarget == null) {
-                    val yDp = with(density) { (floatBounds.second - 54f).coerceIn(10f, (canvasHeightPx - 70f).coerceAtLeast(10f)).toDp() }
+                    val (boxTopPx, boxBottomPx) = floatBounds
+                    val pillH = with(density) { 44.dp.toPx() }
+                    val gapAbove = with(density) { 14.dp.toPx() }
+                    val gapBelow = with(density) { 30.dp.toPx() }
+                    val minTop = with(density) { 8.dp.toPx() }
+                    val maxTop = (canvasHeightPx - pillH - with(density) { 8.dp.toPx() }).coerceAtLeast(minTop)
+                    val aboveTop = boxTopPx - pillH - gapAbove
+                    val belowTop = boxBottomPx + (if (selectedPatch != null) 70f else 0f) + gapBelow
+                    val targetYPx = if (aboveTop >= minTop) aboveTop else belowTop.coerceIn(minTop, maxTop)
+                    val yDp = with(density) { targetYPx.toDp() }
                     Box(modifier = Modifier.fillMaxSize()) {
                         Surface(
                             shape = RoundedCornerShape(22.dp),
@@ -1657,6 +1730,23 @@ fun PdfEditScreen(onBack: () -> Unit) {
                         }
                     }
 
+                    ActiveSubPanel.WEIGHT -> if (selectedPatch != null) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Thick", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            SmallStepCircle("-") { updateSelected { it.copy(strokeWeight = (it.strokeWeight - 0.5f).coerceIn(0f, 6f)) }; EprintHaptics.tick(view) }
+                            Slider(
+                                value = selectedPatch.strokeWeight,
+                                onValueChange = { nv -> updateSelected { it.copy(strokeWeight = nv) } },
+                                valueRange = 0f..6f,
+                                colors = SliderDefaults.colors(thumbColor = Color(0xFF22D3EE), activeTrackColor = Color(0xFF0891B2), inactiveTrackColor = Color(0xFF243B47)),
+                                modifier = Modifier.weight(1f).height(20.dp)
+                            )
+                            SmallStepCircle("+") { updateSelected { it.copy(strokeWeight = (it.strokeWeight + 0.5f).coerceIn(0f, 6f)) }; EprintHaptics.tick(view) }
+                            Text(String.format(Locale.US, "%.1f", selectedPatch.strokeWeight), color = Color(0xFF22D3EE), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(28.dp), textAlign = TextAlign.End)
+                            Icon(Icons.Default.Check, "Done", tint = Color(0xFF2DD4BF), modifier = Modifier.size(20.dp).clickable { subPanel = ActiveSubPanel.NONE })
+                        }
+                    }
+
                     ActiveSubPanel.FORMAT -> if (selectedPatch != null) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1827,6 +1917,9 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                 CanvaToolIcon(Icons.Default.FormatSize, "Size", Color(0xFF0284C7), subPanel == ActiveSubPanel.SIZE) {
                                     subPanel = if (subPanel == ActiveSubPanel.SIZE) ActiveSubPanel.NONE else ActiveSubPanel.SIZE
                                 }
+                                CanvaToolIcon(Icons.Default.LineWeight, "Thick", Color(0xFF06B6D4), subPanel == ActiveSubPanel.WEIGHT) {
+                                    subPanel = if (subPanel == ActiveSubPanel.WEIGHT) ActiveSubPanel.NONE else ActiveSubPanel.WEIGHT
+                                }
                                 CanvaToolIcon(Icons.Default.Palette, "Colour", Color(0xFFEC4899), subPanel == ActiveSubPanel.TEXT_COLOR, rainbow = true) {
                                     colorRevertSnapshot = selectedPatch.textColor
                                     subPanel = if (subPanel == ActiveSubPanel.TEXT_COLOR) ActiveSubPanel.NONE else ActiveSubPanel.TEXT_COLOR
@@ -1914,79 +2007,93 @@ fun PdfEditScreen(onBack: () -> Unit) {
         var caseMode by remember(key) { mutableIntStateOf(0) }
         Dialog(
             onDismissRequest = { showTextEditor = false; editingLineForDialog = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color(0xFF0E1D26),
-                border = BorderStroke(1.5.dp, if (lineBeingEdited != null) Color(0xFFF59E0B) else Color(0xFF2DD4BF)),
-                modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.66f).imePadding()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Column(Modifier.fillMaxSize()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().background(Color(0xFF132936)).padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            onClick = { caseMode = (caseMode + 1) % 4; txt = applyTextCase(txt, caseMode); EprintHaptics.tick(view) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFF0D9488)
-                        ) { Text("TT", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) }
-                        Surface(
-                            onClick = { txt = ""; EprintHaptics.tick(view) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFF3B1A1F),
-                            border = BorderStroke(1.dp, Color(0xFFF87171))
-                        ) { Icon(Icons.Default.DeleteOutline, "Clear", tint = Color(0xFFF87171), modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp).size(18.dp)) }
-                        if (lineBeingEdited != null) Text("Edit Line", color = Color(0xFFFDE047), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { showTextEditor = false; editingLineForDialog = null }) { Text("CANCEL", color = Color(0xFFCBD5E1), fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                        Button(
-                            onClick = {
-                                pushUndo()
-                                val bmp = displayPageBmp
-                                if (lineBeingEdited != null && bmp != null) {
-                                    val bgMatch = sampleSurroundingBgColor(bmp, lineBeingEdited.left, lineBeingEdited.top, lineBeingEdited.right, lineBeingEdited.bottom)
-                                    val newP = PdfTextPatch(
-                                        id = nextPatchId++,
-                                        pageIndex = pageIdx,
-                                        left = lineBeingEdited.left,
-                                        top = lineBeingEdited.top,
-                                        right = lineBeingEdited.right,
-                                        bottom = lineBeingEdited.bottom,
-                                        text = txt,
-                                        bgColor = bgMatch,
-                                        useBgPatch = true,
-                                        fontSizeSp = lineBeingEdited.fontSizePt.coerceIn(6.5f, 34f),
-                                        fontFamily = EditFontFamily.POPPINS,
-                                        isLineReplace = true
-                                    )
-                                    patches.add(newP); selectedId = newP.id; selectedLine = null
-                                } else {
-                                    updateSelected { it.copy(text = txt) }
-                                }
-                                editingLineForDialog = null; showTextEditor = false; EprintHaptics.confirm(view)
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
-                        ) { Text("OK", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp) }
-                    }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF0E1D26),
+                    border = BorderStroke(1.5.dp, if (lineBeingEdited != null) Color(0xFFF59E0B) else Color(0xFF2DD4BF)),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 190.dp, max = 380.dp)
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().background(Color(0xFF132936)).padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = { caseMode = (caseMode + 1) % 4; txt = applyTextCase(txt, caseMode); EprintHaptics.tick(view) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFF0D9488)
+                            ) { Text("TT", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) }
+                            Surface(
+                                onClick = { txt = ""; EprintHaptics.tick(view) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFF3B1A1F),
+                                border = BorderStroke(1.dp, Color(0xFFF87171))
+                            ) { Icon(Icons.Default.DeleteOutline, "Clear", tint = Color(0xFFF87171), modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp).size(18.dp)) }
+                            if (lineBeingEdited != null) Text("Edit Line", color = Color(0xFFFDE047), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { showTextEditor = false; editingLineForDialog = null }) { Text("CANCEL", color = Color(0xFFCBD5E1), fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                            Button(
+                                onClick = {
+                                    pushUndo()
+                                    val bmp = displayPageBmp
+                                    val raw = rawPageBmp ?: bmp
+                                    if (lineBeingEdited != null && bmp != null && raw != null) {
+                                        val bgMatch = sampleSurroundingBgColor(bmp, lineBeingEdited.left, lineBeingEdited.top, lineBeingEdited.right, lineBeingEdited.bottom)
+                                        val autoBold = detectLineBoldness(raw, lineBeingEdited.left, lineBeingEdited.top, lineBeingEdited.right, lineBeingEdited.bottom)
+                                        val newP = PdfTextPatch(
+                                            id = nextPatchId++,
+                                            pageIndex = pageIdx,
+                                            left = lineBeingEdited.left,
+                                            top = lineBeingEdited.top,
+                                            right = lineBeingEdited.right,
+                                            bottom = lineBeingEdited.bottom,
+                                            text = txt,
+                                            bgColor = bgMatch,
+                                            useBgPatch = true,
+                                            fontSizeSp = lineBeingEdited.fontSizePt.coerceIn(6.5f, 34f),
+                                            fontFamily = if (autoBold) EditFontFamily.POPPINS_BOLD else EditFontFamily.POPPINS_REG,
+                                            isBold = autoBold,
+                                            strokeWeight = if (autoBold) 0.6f else 0f,
+                                            isLineReplace = true
+                                        )
+                                        patches.add(newP); selectedId = newP.id; selectedLine = null
+                                    } else {
+                                        updateSelected { it.copy(text = txt) }
+                                    }
+                                    editingLineForDialog = null; showTextEditor = false; EprintHaptics.confirm(view)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                            ) { Text("OK", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp) }
+                        }
 
-                    OutlinedTextField(
-                        value = txt,
-                        onValueChange = { txt = it },
-                        placeholder = { Text("Type text (हिंदी / English / Math + − × ÷ ₹ %)", color = Color(0xFF64748B), fontSize = 14.sp) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent,
-                            cursorColor = Color(0xFF2DD4BF)
-                        ),
-                        modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
+                        OutlinedTextField(
+                            value = txt,
+                            onValueChange = { txt = it },
+                            placeholder = { Text("Type text (English / हिंदी / Math + − × ÷ ₹ %)", color = Color(0xFF64748B), fontSize = 14.sp) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                cursorColor = Color(0xFF2DD4BF)
+                            ),
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 120.dp, max = 300.dp).padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }
@@ -2238,9 +2345,21 @@ private fun ColorWheelPickerDialog(
 
     LaunchedEffect(hue, sat, value) { hexInput = toHexString(AndroidColor.HSVToColor(floatArrayOf(hue, sat, value))) }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFF102029), border = BorderStroke(1.5.dp, Color(0xFF2DD4BF))) {
-            Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFF102029), border = BorderStroke(1.5.dp, Color(0xFF2DD4BF)), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(44.dp).clip(CircleShape).background(Color(currentArgb)).border(2.dp, Color.White, CircleShape))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -2303,6 +2422,7 @@ private fun ColorWheelPickerDialog(
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("CANCEL", color = Color(0xFFCBD5E1), fontWeight = FontWeight.Bold) }
                     Button(onClick = { onConfirm(currentArgb) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White), modifier = Modifier.weight(1f)) { Text("OK", fontWeight = FontWeight.ExtraBold) }
                 }
+            }
             }
         }
     }
