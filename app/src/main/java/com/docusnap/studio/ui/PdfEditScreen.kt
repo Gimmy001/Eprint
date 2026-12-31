@@ -130,6 +130,14 @@ private enum class EditFontFamily(
     BARLOW_IT("Bar Italic", "fonts/barlow_italic.ttf", null, setOf(FontCategory.ITALIC, FontCategory.SANS), "Italic"),
     BARLOW_COND("Narrow", "fonts/barlowcond_regular.ttf", "fonts/barlowcond_bold.ttf", setOf(FontCategory.SANS), "Narrow"),
     BARLOW_COND_B("Narrow B", "fonts/barlowcond_bold.ttf", null, setOf(FontCategory.BOLD, FontCategory.SANS), "NARROW"),
+    ARIMO_REG("Arial", "fonts/arimo_reg.ttf", "fonts/arimo_bold.ttf", setOf(FontCategory.SANS), "Arial Abc"),
+    ARIMO_BOLD("Arial Bold", "fonts/arimo_bold.ttf", null, setOf(FontCategory.BOLD, FontCategory.SANS), "ARIAL"),
+    CARLITO_REG("Calibri", "fonts/carlito_reg.ttf", "fonts/carlito_bold.ttf", setOf(FontCategory.SANS), "Calibri"),
+    CARLITO_BOLD("Cal Bold", "fonts/carlito_bold.ttf", null, setOf(FontCategory.BOLD, FontCategory.SANS), "CALIBRI"),
+    PTSANS("PT Sans", "fonts/ptsans_reg.ttf", null, setOf(FontCategory.SANS), "Body Text"),
+    TINOS_REG("Times", "fonts/tinos_reg.ttf", "fonts/tinos_bold.ttf", setOf(FontCategory.SERIF), "Times New"),
+    TINOS_BOLD("Times Bold", "fonts/tinos_bold.ttf", null, setOf(FontCategory.SERIF, FontCategory.BOLD), "TIMES"),
+    PTSERIF("PT Serif", "fonts/ptserif_reg.ttf", null, setOf(FontCategory.SERIF), "Book Serif"),
     BEBAS("Heading", "fonts/bebas_neue.ttf", null, setOf(FontCategory.BOLD), "TITLE"),
     DM_SERIF("DM Serif", "fonts/dm_serif.ttf", null, setOf(FontCategory.SERIF, FontCategory.BOLD), "Times"),
     PRATA("Prata", "fonts/prata_serif.ttf", null, setOf(FontCategory.SERIF), "Classic"),
@@ -732,10 +740,16 @@ fun PdfEditScreen(onBack: () -> Unit) {
 
     val detectedLinesMap = remember { mutableStateMapOf<Int, List<DetectedPdfLine>>() }
 
-    val overlayCache = remember { mutableMapOf<String, Bitmap>() }
+    val overlayCache = remember {
+        object : LinkedHashMap<String, Bitmap>(48, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean {
+                // Avoid calling recycle() during Canvas draw frame; GC reclaims evicted bitmaps safely.
+                return size > 48
+            }
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
-            overlayCache.values.forEach { if (!it.isRecycled) it.recycle() }
             overlayCache.clear()
         }
     }
@@ -944,15 +958,29 @@ fun PdfEditScreen(onBack: () -> Unit) {
                 val ph = mb.height
 
                 // If page background solid/gradient applied -> multiply full page bitmap so text stays razor sharp!
+                var curW = pw
+                var curH = ph
+                var curLx = mb.lowerLeftX
+                var curLy = mb.lowerLeftY
                 if (bgStyle !is PageBgStyle.None) {
                     val baseBmp = PdfToolHelper.renderPage(src, pIdx, maxSide = 2480, forPrint = true)
                     if (baseBmp != null) {
                         val tinted = applyPageBgMultiply(baseBmp, bgStyle)
                         baseBmp.recycle()
                         try {
+                            if (page.rotation != 0) {
+                                if (page.rotation % 180 != 0) {
+                                    val tmp = curW; curW = curH; curH = tmp
+                                }
+                                curLx = 0f; curLy = 0f
+                                val rect = com.tom_roush.pdfbox.pdmodel.common.PDRectangle(curW, curH)
+                                page.mediaBox = rect
+                                page.cropBox = rect
+                                page.rotation = 0
+                            }
                             val pdPageImg = LosslessFactory.createFromImage(doc, tinted)
                             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.OVERWRITE, true, true).use { cs ->
-                                cs.drawImage(pdPageImg, mb.lowerLeftX, mb.lowerLeftY, pw, ph)
+                                cs.drawImage(pdPageImg, curLx, curLy, curW, curH)
                             }
                         } finally {
                             tinted.recycle()
@@ -963,15 +991,15 @@ fun PdfEditScreen(onBack: () -> Unit) {
                 // Draw crisp 300 DPI lossless patch/text overlays on top
                 val scalePx = 300f / 72f
                 pList.forEach { p ->
-                    val xPt = mb.lowerLeftX + pw * p.left
-                    val wPt = pw * (p.right - p.left)
-                    val hPt = ph * (p.bottom - p.top)
-                    val yPt = mb.lowerLeftY + ph * (1f - p.bottom)
+                    val xPt = curLx + curW * p.left
+                    val wPt = curW * (p.right - p.left)
+                    val hPt = curH * (p.bottom - p.top)
+                    val yPt = curLy + curH * (1f - p.bottom)
                     val ovBmp = renderPatchOverlayBitmap(
                         ctx, p,
                         (wPt * scalePx).roundToInt().coerceIn(24, 2480),
                         (hPt * scalePx).roundToInt().coerceIn(16, 2480),
-                        ph * scalePx
+                        curH * scalePx
                     )
                     try {
                         val pdImg = LosslessFactory.createFromImage(doc, ovBmp)
@@ -1114,12 +1142,13 @@ fun PdfEditScreen(onBack: () -> Unit) {
                 )
             }
 
-            if (readyFile != null) {
+            val rf = readyFile
+            if (rf != null) {
                 if (pageCount > 1) {
-                    IconButton(onClick = { if (!isBusy && pageIdx > 0) loadPage(readyFile!!, pageIdx - 1) }, modifier = Modifier.size(26.dp)) {
+                    IconButton(onClick = { if (!isBusy && pageIdx > 0) loadPage(rf, pageIdx - 1) }, modifier = Modifier.size(26.dp)) {
                         Icon(Icons.Default.ChevronLeft, null, tint = Color.White)
                     }
-                    IconButton(onClick = { if (!isBusy && pageIdx < pageCount - 1) loadPage(readyFile!!, pageIdx + 1) }, modifier = Modifier.size(26.dp)) {
+                    IconButton(onClick = { if (!isBusy && pageIdx < pageCount - 1) loadPage(rf, pageIdx + 1) }, modifier = Modifier.size(26.dp)) {
                         Icon(Icons.Default.ChevronRight, null, tint = Color.White)
                     }
                 }
@@ -1195,8 +1224,20 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                 Icon(Icons.Default.Shield, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(16.dp))
                                 Text(EprintLang.t("Important Safety Notice", "ज़रूरी सुरक्षा सूचना"), color = Color(0xFFFDE68A), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                             }
-                            Text("✅ सही उपयोग: रिज़्यूमे, आवेदन पत्र, इनवॉइस, नोट्स व फ़ॉर्म की छोटी गलतियाँ सुधारें (12 ऑफ़लाइन हिंदी/English फ़ॉन्ट + पेज कलर ग्रेडिएंट)।", color = Color(0xFFCBD5E1), fontSize = 11.sp, lineHeight = 15.sp)
-                            Text("🚫 सख़्त मनाही: Aadhaar, PAN, Voter ID, Driving Licence, Passport या कोई भी सरकारी पहचान पत्र इसमें एडिट नहीं हो सकता। AI गार्ड इसे अपने-आप ब्लॉक कर देगा।", color = Color(0xFFFCA5A5), fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                EprintLang.t(
+                                    "✅ Allowed use: Fix small typos in resumes, applications, invoices, notes & forms (30 offline PDF fonts + page color gradients).",
+                                    "✅ सही उपयोग: रिज़्यूमे, आवेदन पत्र, इनवॉइस, नोट्स व फ़ॉर्म की छोटी गलतियाँ सुधारें (30 ऑफ़लाइन PDF फ़ॉन्ट + पेज कलर ग्रेडिएंट)।"
+                                ),
+                                color = Color(0xFFCBD5E1), fontSize = 11.sp, lineHeight = 15.sp
+                            )
+                            Text(
+                                EprintLang.t(
+                                    "🚫 Strictly prohibited: Aadhaar, PAN, Voter ID, Driving Licence, Passport or any government ID cannot be edited here. AI Guard blocks them automatically.",
+                                    "🚫 सख़्त मनाही: Aadhaar, PAN, Voter ID, Driving Licence, Passport या कोई भी सरकारी पहचान पत्र इसमें एडिट नहीं हो सकता। AI गार्ड इसे अपने-आप ब्लॉक कर देगा।"
+                                ),
+                                color = Color(0xFFFCA5A5), fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                     Button(
@@ -1464,10 +1505,6 @@ fun PdfEditScreen(onBack: () -> Unit) {
                         val ovPageH = dh * scaleDown
                         val cacheKey = "${p.id}|${p.text}|${p.bgColor}|${p.useBgPatch}|${p.textColor}|${p.fontSizeSp.roundToInt()}|${p.fontFamily.name}|${p.isBold}|${p.isItalic}|${p.isUnderline}|${p.isStrike}|${(p.strokeWeight * 10).roundToInt()}|${p.align.name}|${(p.letterSpacingEm * 100).roundToInt()}|${(p.lineSpacingMult * 100).roundToInt()}|$ovW|$ovH|${ovPageH.roundToInt()}"
                         val ov = overlayCache.getOrPut(cacheKey) {
-                            if (overlayCache.size > 40) {
-                                overlayCache.values.forEach { if (!it.isRecycled) it.recycle() }
-                                overlayCache.clear()
-                            }
                             renderPatchOverlayBitmap(ctx, p, ovW, ovH, ovPageH)
                         }
 
@@ -1496,16 +1533,28 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                 drawRoundRect(Color.White, Offset(mx - 13f, cb - 5f), Size(26f, 10f), CornerRadius(5f))
                                 drawRoundRect(handleColor, Offset(mx - 13f, cb - 5f), Size(26f, 10f), CornerRadius(5f), style = Stroke(2.2f))
 
-                                // Canva-style Rotate (↻) and Move (✛) white circles below box
+                                // Canva-style Rotate (↻) and Move (✛) white circles with crisp arrowheads
                                 val rc = Offset(mx - 28f, cb + 44f)
                                 val mc = Offset(mx + 28f, cb + 44f)
                                 drawCircle(Color.White, radius = 18f, center = rc)
                                 drawCircle(borderColor, radius = 18f, center = rc, style = Stroke(2.2f))
-                                drawArc(handleColor, 30f, 290f, false, Offset(rc.x - 8f, rc.y - 8f), Size(16f, 16f), style = Stroke(2.6f, cap = StrokeCap.Round))
+                                drawArc(handleColor, -40f, 270f, false, Offset(rc.x - 8f, rc.y - 8f), Size(16f, 16f), style = Stroke(2.4f, cap = StrokeCap.Round))
+                                // Rotate arrowhead
+                                drawLine(handleColor, Offset(rc.x + 6f, rc.y - 5f), Offset(rc.x + 10f, rc.y - 10f), 2.2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(rc.x + 6f, rc.y - 5f), Offset(rc.x + 1f, rc.y - 6f), 2.2f, cap = StrokeCap.Round)
                                 drawCircle(Color.White, radius = 18f, center = mc)
                                 drawCircle(borderColor, radius = 18f, center = mc, style = Stroke(2.2f))
-                                drawLine(handleColor, Offset(mc.x - 8f, mc.y), Offset(mc.x + 8f, mc.y), 2.5f, cap = StrokeCap.Round)
-                                drawLine(handleColor, Offset(mc.x, mc.y - 8f), Offset(mc.x, mc.y + 8f), 2.5f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x - 8f, mc.y), Offset(mc.x + 8f, mc.y), 2.2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x, mc.y - 8f), Offset(mc.x, mc.y + 8f), 2.2f, cap = StrokeCap.Round)
+                                // Move 4-way arrowheads
+                                drawLine(handleColor, Offset(mc.x, mc.y - 8f), Offset(mc.x - 3f, mc.y - 5f), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x, mc.y - 8f), Offset(mc.x + 3f, mc.y - 5f), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x, mc.y + 8f), Offset(mc.x - 3f, mc.y + 5f), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x, mc.y + 8f), Offset(mc.x + 3f, mc.y + 5f), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x - 8f, mc.y), Offset(mc.x - 5f, mc.y - 3f), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x - 8f, mc.y), Offset(mc.x - 5f, mc.y + 3f), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x + 8f, mc.y), Offset(mc.x + 5f, mc.y - 3f), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x + 8f, mc.y), Offset(mc.x + 5f, mc.y + 3f), 2f, cap = StrokeCap.Round)
                             }
                         }
                     }
@@ -1526,7 +1575,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     }
                 }
 
-                // Canva-style Floating Mini Action Bar strictly ABOVE selected box/line (NEVER covers text!)
+                // Slimmer Canva-style Floating Mini Action Bar strictly ABOVE selected box/line (NEVER covers text!)
                 val floatBounds: Pair<Float, Float>? = run {
                     val baseFit = min(canvasWidthPx / bmp.width.toFloat(), canvasHeightPx / bmp.height.toFloat()) * 0.93f
                     val dw = bmp.width * baseFit * zoom; val dh = bmp.height * baseFit * zoom
@@ -1539,27 +1588,27 @@ fun PdfEditScreen(onBack: () -> Unit) {
                 }
                 if (floatBounds != null && resizingBadge == null && eyedropperTarget == null) {
                     val (boxTopPx, boxBottomPx) = floatBounds
-                    val pillH = with(density) { 44.dp.toPx() }
-                    val gapAbove = with(density) { 14.dp.toPx() }
-                    val gapBelow = with(density) { 30.dp.toPx() }
+                    val pillH = with(density) { 36.dp.toPx() }
+                    val gapAbove = with(density) { 10.dp.toPx() }
+                    val gapBelow = with(density) { 26.dp.toPx() }
                     val minTop = with(density) { 8.dp.toPx() }
                     val maxTop = (canvasHeightPx - pillH - with(density) { 8.dp.toPx() }).coerceAtLeast(minTop)
                     val aboveTop = boxTopPx - pillH - gapAbove
-                    val belowTop = boxBottomPx + (if (selectedPatch != null) 70f else 0f) + gapBelow
+                    val belowTop = boxBottomPx + (if (selectedPatch != null) 66f else 0f) + gapBelow
                     val targetYPx = if (aboveTop >= minTop) aboveTop else belowTop.coerceIn(minTop, maxTop)
                     val yDp = with(density) { targetYPx.toDp() }
                     Box(modifier = Modifier.fillMaxSize()) {
                         Surface(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(18.dp),
                             color = Color(0xF5FFFFFF),
-                            shadowElevation = 6.dp,
+                            shadowElevation = 5.dp,
                             border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                             modifier = Modifier.align(Alignment.TopCenter).padding(top = yDp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
                                 MiniFloatIcon(Icons.Default.Edit, Color(0xFF7C3AED), "Edit") { openEditForSelection() }
                                 if (selectedPatch != null) {
@@ -1720,28 +1769,51 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     }
 
                     ActiveSubPanel.SIZE -> if (selectedPatch != null) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        fun applySize(newSize: Float, recordUndo: Boolean) {
+                            val clamped = newSize.coerceIn(5f, 60f)
+                            if (recordUndo) pushUndo()
+                            updateSelected { p ->
+                                // Compute minimum box height needed for new font size (relative to A4 842pt height)
+                                val linesCount = p.text.count { it == '\n' }.coerceAtLeast(0) + 1
+                                val neededH = ((clamped * 1.45f * linesCount) / 842f).coerceIn(0.018f, 0.65f)
+                                val curH = p.bottom - p.top
+                                val newH = if (clamped > p.fontSizeSp) maxOf(curH, neededH) else minOf(maxOf(neededH, 0.018f), curH)
+                                var nt = p.top
+                                var nb = nt + newH
+                                if (nb > 1f) { nb = 1f; nt = (1f - newH).coerceAtLeast(0f) }
+                                p.copy(fontSizeSp = clamped, top = nt, bottom = nb)
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Size", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            SmallStepCircle("-") { updateSelected { it.copy(fontSizeSp = (it.fontSizeSp - 1f).coerceIn(5f, 44f)) }; EprintHaptics.tick(view) }
-                            Slider(value = selectedPatch.fontSizeSp, onValueChange = { nv -> updateSelected { it.copy(fontSizeSp = nv) } }, valueRange = 5f..44f, colors = SliderDefaults.colors(thumbColor = Color(0xFF2DD4BF), activeTrackColor = Color(0xFF0D9488)), modifier = Modifier.weight(1f).height(24.dp))
-                            SmallStepCircle("+") { updateSelected { it.copy(fontSizeSp = (it.fontSizeSp + 1f).coerceIn(5f, 44f)) }; EprintHaptics.tick(view) }
+                            SmallStepCircle("-") { applySize(selectedPatch.fontSizeSp - 1f, recordUndo = true); EprintHaptics.tick(view) }
+                            CanvaSlimSlider(
+                                value = selectedPatch.fontSizeSp,
+                                valueRange = 5f..60f,
+                                activeColor = Color(0xFF2DD4BF),
+                                onDragStart = { pushUndo() },
+                                onValueChange = { nv -> applySize(nv, recordUndo = false) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmallStepCircle("+") { applySize(selectedPatch.fontSizeSp + 1f, recordUndo = true); EprintHaptics.tick(view) }
                             Text("${selectedPatch.fontSizeSp.roundToInt()}", color = Color(0xFF2DD4BF), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp), textAlign = TextAlign.End)
                             Icon(Icons.Default.Check, "Done", tint = Color(0xFF2DD4BF), modifier = Modifier.size(20.dp).clickable { subPanel = ActiveSubPanel.NONE })
                         }
                     }
 
                     ActiveSubPanel.WEIGHT -> if (selectedPatch != null) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Thick", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            SmallStepCircle("-") { updateSelected { it.copy(strokeWeight = (it.strokeWeight - 0.5f).coerceIn(0f, 6f)) }; EprintHaptics.tick(view) }
-                            Slider(
+                            SmallStepCircle("-") { pushUndo(); updateSelected { it.copy(strokeWeight = (it.strokeWeight - 0.5f).coerceIn(0f, 10f)) }; EprintHaptics.tick(view) }
+                            CanvaSlimSlider(
                                 value = selectedPatch.strokeWeight,
+                                valueRange = 0f..10f,
+                                activeColor = Color(0xFF22D3EE),
+                                onDragStart = { pushUndo() },
                                 onValueChange = { nv -> updateSelected { it.copy(strokeWeight = nv) } },
-                                valueRange = 0f..6f,
-                                colors = SliderDefaults.colors(thumbColor = Color(0xFF22D3EE), activeTrackColor = Color(0xFF0891B2), inactiveTrackColor = Color(0xFF243B47)),
-                                modifier = Modifier.weight(1f).height(20.dp)
+                                modifier = Modifier.weight(1f)
                             )
-                            SmallStepCircle("+") { updateSelected { it.copy(strokeWeight = (it.strokeWeight + 0.5f).coerceIn(0f, 6f)) }; EprintHaptics.tick(view) }
+                            SmallStepCircle("+") { pushUndo(); updateSelected { it.copy(strokeWeight = (it.strokeWeight + 0.5f).coerceIn(0f, 10f)) }; EprintHaptics.tick(view) }
                             Text(String.format(Locale.US, "%.1f", selectedPatch.strokeWeight), color = Color(0xFF22D3EE), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(28.dp), textAlign = TextAlign.End)
                             Icon(Icons.Default.Check, "Done", tint = Color(0xFF2DD4BF), modifier = Modifier.size(20.dp).clickable { subPanel = ActiveSubPanel.NONE })
                         }
@@ -1790,16 +1862,30 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     }
 
                     ActiveSubPanel.SPACING -> if (selectedPatch != null) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Letter", color = Color(0xFF94A3B8), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(44.dp))
-                                Slider(value = selectedPatch.letterSpacingEm, onValueChange = { nv -> updateSelected { it.copy(letterSpacingEm = nv) } }, valueRange = -0.05f..0.35f, colors = SliderDefaults.colors(thumbColor = Color(0xFFF97316), activeTrackColor = Color(0xFFF97316)), modifier = Modifier.weight(1f).height(22.dp))
+                                CanvaSlimSlider(
+                                    value = selectedPatch.letterSpacingEm,
+                                    valueRange = -0.05f..0.35f,
+                                    activeColor = Color(0xFFF97316),
+                                    onDragStart = { pushUndo() },
+                                    onValueChange = { nv -> updateSelected { it.copy(letterSpacingEm = nv) } },
+                                    modifier = Modifier.weight(1f)
+                                )
                                 Text("${(selectedPatch.letterSpacingEm * 100).roundToInt()}", color = Color(0xFFFDBA74), fontSize = 10.sp, modifier = Modifier.width(24.dp), textAlign = TextAlign.End)
                                 Icon(Icons.Default.Check, "Done", tint = Color(0xFF2DD4BF), modifier = Modifier.size(20.dp).clickable { subPanel = ActiveSubPanel.NONE })
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Line", color = Color(0xFF94A3B8), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(44.dp))
-                                Slider(value = selectedPatch.lineSpacingMult, onValueChange = { nv -> updateSelected { it.copy(lineSpacingMult = nv) } }, valueRange = 0.85f..2.2f, colors = SliderDefaults.colors(thumbColor = Color(0xFF2DD4BF), activeTrackColor = Color(0xFF0D9488)), modifier = Modifier.weight(1f).height(22.dp))
+                                CanvaSlimSlider(
+                                    value = selectedPatch.lineSpacingMult,
+                                    valueRange = 0.85f..2.2f,
+                                    activeColor = Color(0xFF2DD4BF),
+                                    onDragStart = { pushUndo() },
+                                    onValueChange = { nv -> updateSelected { it.copy(lineSpacingMult = nv) } },
+                                    modifier = Modifier.weight(1f)
+                                )
                                 Text(String.format(Locale.US, "%.1f", selectedPatch.lineSpacingMult), color = Color(0xFF2DD4BF), fontSize = 10.sp, modifier = Modifier.width(24.dp), textAlign = TextAlign.End)
                                 Spacer(Modifier.width(20.dp))
                             }
@@ -2137,7 +2223,13 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     }
                     Text("Edit Blocked!", color = Color(0xFFFCA5A5), fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
                     Text("AI Guard detected: $blockedGovIdReason", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, textAlign = TextAlign.Center)
-                    Text("सुरक्षा और कानून के कारण सरकारी पहचान पत्र (Aadhaar, PAN, Voter ID, Driving Licence, Passport) इस टूल में एडिट नहीं किए जा सकते। यह फ़ाइल ऐप से हटा दी गई है।", color = Color(0xFFCBD5E1), fontSize = 11.5.sp, lineHeight = 16.sp, textAlign = TextAlign.Center)
+                    Text(
+                        EprintLang.t(
+                            "For safety and legal compliance, government ID documents (Aadhaar, PAN, Voter ID, Driving Licence, Passport) cannot be edited here. This file has been deleted from the app.",
+                            "सुरक्षा और कानून के कारण सरकारी पहचान पत्र (Aadhaar, PAN, Voter ID, Driving Licence, Passport) इस टूल में एडिट नहीं किए जा सकते। यह फ़ाइल ऐप से हटा दी गई है।"
+                        ),
+                        color = Color(0xFFCBD5E1), fontSize = 11.5.sp, lineHeight = 16.sp, textAlign = TextAlign.Center
+                    )
                     Button(onClick = { blockedGovIdReason = null }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444), contentColor = Color.White), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                         Text("OK, Understand", fontWeight = FontWeight.Bold)
                     }
@@ -2242,6 +2334,54 @@ private fun NudgeBtn(icon: ImageVector, modifier: Modifier = Modifier, onClick: 
 private fun SmallStepCircle(symbol: String, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = CircleShape, color = Color(0xFF1A313D), border = BorderStroke(1.dp, Color(0xFF2DD4BF)), modifier = Modifier.size(26.dp)) {
         Box(contentAlignment = Alignment.Center) { Text(symbol, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp) }
+    }
+}
+
+@Composable
+private fun CanvaSlimSlider(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    activeColor: Color,
+    onValueChange: (Float) -> Unit,
+    onDragStart: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
+    val frac = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val latestOnChange by rememberUpdatedState(onValueChange)
+    val latestOnStart by rememberUpdatedState(onDragStart)
+    Canvas(
+        modifier = modifier
+            .height(26.dp)
+            .pointerInput(valueRange.start, valueRange.endInclusive) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    latestOnStart()
+                    val pad = 8.dp.toPx()
+                    fun emit(x: Float) {
+                        val usable = (size.width - pad * 2f).coerceAtLeast(1f)
+                        val f = ((x - pad) / usable).coerceIn(0f, 1f)
+                        latestOnChange(valueRange.start + f * span)
+                    }
+                    emit(down.position.x)
+                    do {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.pressed } ?: break
+                        emit(ch.position.x)
+                        ch.consume()
+                    } while (ev.changes.any { it.pressed })
+                }
+            }
+    ) {
+        val pad = 8.dp.toPx()
+        val cy = size.height * 0.5f
+        val trackW = (size.width - pad * 2f).coerceAtLeast(1f)
+        val thumbX = pad + frac * trackW
+        val trackH = 4.dp.toPx()
+        drawLine(Color(0xFF284656), Offset(pad, cy), Offset(size.width - pad, cy), trackH, cap = StrokeCap.Round)
+        drawLine(activeColor, Offset(pad, cy), Offset(thumbX, cy), trackH, cap = StrokeCap.Round)
+        drawCircle(Color.White, radius = 7.5.dp.toPx(), center = Offset(thumbX, cy))
+        drawCircle(activeColor, radius = 7.5.dp.toPx(), center = Offset(thumbX, cy), style = Stroke(2.dp.toPx()))
     }
 }
 
@@ -2412,11 +2552,11 @@ private fun ColorWheelPickerDialog(
                 }
                 Column(Modifier.fillMaxWidth()) {
                     Text("Saturation", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                    Slider(value = sat, onValueChange = { sat = it }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(AndroidColor.HSVToColor(floatArrayOf(hue, 1f, 1f)))), modifier = Modifier.height(22.dp))
+                    CanvaSlimSlider(value = sat, valueRange = 0f..1f, activeColor = Color(AndroidColor.HSVToColor(floatArrayOf(hue, 1f, 1f))), onValueChange = { sat = it }, modifier = Modifier.fillMaxWidth())
                 }
                 Column(Modifier.fillMaxWidth()) {
                     Text("Brightness", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                    Slider(value = value, onValueChange = { value = it }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFF2DD4BF)), modifier = Modifier.height(22.dp))
+                    CanvaSlimSlider(value = value, valueRange = 0f..1f, activeColor = Color(0xFF2DD4BF), onValueChange = { value = it }, modifier = Modifier.fillMaxWidth())
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("CANCEL", color = Color(0xFFCBD5E1), fontWeight = FontWeight.Bold) }
