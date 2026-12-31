@@ -39,6 +39,7 @@ import com.docusnap.studio.ui.PassportPhotoScreen
 import com.docusnap.studio.ui.PdfCardSlicerScreen
 import com.docusnap.studio.ui.PdfCombineMode
 import com.docusnap.studio.ui.PdfCompressScreen
+import com.docusnap.studio.ui.PdfEditScreen
 import com.docusnap.studio.ui.PdfMergeSplitScreen
 import com.docusnap.studio.ui.PdfOrganizeScreen
 import com.docusnap.studio.ui.PdfReaderScreen
@@ -221,6 +222,9 @@ private fun App(
         }
         activeTool == "crop_rotate" -> {
             FreeCropRotateScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "pdf_edit" -> {
+            PdfEditScreen(onBack = { activeTool = "home" })
         }
         activeTool == "pdf_unlock" -> {
             PdfSecurityScreen(PdfSecurityMode.UNLOCK, onBack = { activeTool = "home" })

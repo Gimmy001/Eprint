@@ -46,7 +46,8 @@ data class EprintTool(
     val category: String,
     val icon: ImageVector,
     val iconColor: Color,
-    val isLive: Boolean = false
+    val isLive: Boolean = false,
+    val isHot: Boolean = false
 )
 
 private val eprintTools = listOf(
@@ -70,6 +71,7 @@ private val eprintTools = listOf(
     EprintTool("qr_studio", "QR Code Studio", "Generate & live camera scan", "Photo & Form Studio", Icons.Default.QrCode2, Color(0xFF8B5CF6)),
 
     // PDF Suite
+    EprintTool("pdf_edit", "Edit PDF (Text & Patch)", "Offline Hindi/EN/Math • AI Guard", "PDF Suite", Icons.Default.EditNote, Color(0xFFEF4444), isLive = true, isHot = true),
     EprintTool("pdf_unlock", "Unlock PDF", "Remove e-Aadhaar password", "PDF Suite", Icons.Default.LockOpen, Color(0xFFF59E0B), isLive = true),
     EprintTool("pdf_lock", "Protect PDF", "Encrypt with password", "PDF Suite", Icons.Default.Lock, Color(0xFFD97706), isLive = true),
     EprintTool("pdf_compress", "Compress PDF", "Vector-sharp smaller size", "PDF Suite", Icons.Default.Compress, Color(0xFFEF4444), isLive = true),
@@ -94,6 +96,7 @@ private val cardShape16 = RoundedCornerShape(16.dp)
 private val iconShape12 = RoundedCornerShape(12.dp)
 private val soonBadgeShape = RoundedCornerShape(999.dp)
 private val soonBadgeBg = Color(0xFF64748B).copy(alpha = 0.16f)
+private val hotBadgeBrush = Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFF97316)))
 private val glossySheenLive = Brush.verticalGradient(
     0.0f to Color.White.copy(alpha = 0.34f),
     0.44f to Color.White.copy(alpha = 0.08f),
@@ -469,6 +472,19 @@ private fun ToolCardRow(
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else if (tool.isHot) {
+                            Box(
+                                modifier = Modifier
+                                    .background(hotBadgeBrush, soonBadgeShape)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "HOT",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White
                                 )
                             }
                         }
