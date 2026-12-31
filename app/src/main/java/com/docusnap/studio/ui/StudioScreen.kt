@@ -65,20 +65,39 @@ fun StudioScreen(
         val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill; val selDpi = dpi; val rounded = roundCorners
         busy = true
         scope.launch {
-            val savedOk = try {
+            val savedUri = try {
                 withContext(Dispatchers.IO) {
                     save(ctx, pdf) {
-                        if (pdf) writePdf(it, snapshot, n, lines, fill, rounded)
+                        if (pdf) writePdfLossless(ctx, it, snapshot, n, lines, fill, rounded)
                         else writeJpg(it, snapshot, n, lines, fill, selDpi, rounded)
                     }
                 }
-                true
-            } catch (e: Exception) { false }
+            } catch (_: Exception) { null }
             busy = false
-            if (savedOk) {
-                EprintNotifier.notifySaved(isPdf = pdf)
+            if (savedUri != null) {
+                EprintNotifier.notifySaved(isPdf = pdf, savedUri = savedUri)
             } else {
                 EprintNotifier.notifyError("Save failed")
+            }
+        }
+    }
+
+    fun shareSheetPdf() {
+        val snapshot = cards.toList(); val n = copies; val lines = cut; val fill = largeFill; val rounded = roundCorners
+        busy = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                val tmp = java.io.File(ctx.cacheDir, "ID_Card_Share_${System.nanoTime()}.pdf")
+                tmp.outputStream().use { writePdfLossless(ctx, it, snapshot, n, lines, fill, rounded) }
+                withContext(Dispatchers.Main) {
+                    busy = false
+                    EprintShareHelper.shareCacheFile(ctx, tmp, "application/pdf", "Share A4 PDF")
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    busy = false
+                    EprintNotifier.notifyError("Share failed")
+                }
             }
         }
     }
@@ -475,11 +494,22 @@ fun StudioScreen(
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.2.dp, if (ready) Color(0xFF0F766E) else colors.outline.copy(alpha = 0.35f)),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 38.dp)
+                        modifier = Modifier.weight(0.95f).heightIn(min = 38.dp)
                     ) {
                         Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Print", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Surface(
+                        onClick = { if (ready && !busy) shareSheetPdf() },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (ready && !busy) Color(0xFF0F766E).copy(alpha = 0.14f) else Color.Transparent,
+                        border = BorderStroke(1.2.dp, if (ready && !busy) Color(0xFF0F766E) else colors.outline.copy(alpha = 0.35f)),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Share, contentDescription = "Share PDF", tint = if (ready && !busy) Color(0xFF0F766E) else colors.outline.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }

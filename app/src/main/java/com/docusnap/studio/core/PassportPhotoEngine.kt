@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.*
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -13,6 +14,12 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.provider.MediaStore
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 import kotlin.math.abs
@@ -74,7 +81,8 @@ data class SheetLayoutSpec(
 
 data class ExportOutcome(
     val message: String,
-    val actualDpi: Int
+    val actualDpi: Int,
+    val savedUri: Uri? = null
 )
 
 object PassportPhotoEngine {
@@ -567,7 +575,7 @@ object PassportPhotoEngine {
                     outBmp = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
                     drawPassportSheet(Canvas(outBmp), tile, spec, cw.toFloat(), ch.toFloat(), cutLines)
                     val baos = ByteArrayOutputStream()
-                    outBmp.compress(Bitmap.CompressFormat.JPEG, 96, baos)
+                    outBmp.compress(Bitmap.CompressFormat.JPEG, 100, baos)
                     renderedBytes = injectJpegDpi(baos.toByteArray(), tryDpi)
                     usedDpi = tryDpi
                     break
@@ -605,14 +613,14 @@ object PassportPhotoEngine {
         }
 
         val note = if (usedDpi < requestedDpi) {
-            "Saved JPG at ${usedDpi} DPI (use PDF for full ${requestedDpi} DPI without memory limit) in Pictures/Eprint"
+            "Saved JPG at ${usedDpi} DPI"
         } else {
-            "Saved ${usedDpi} DPI JPG to Pictures/Eprint"
+            "Saved ${usedDpi} DPI JPG"
         }
-        return ExportOutcome(note, usedDpi)
+        return ExportOutcome(note, usedDpi, uri)
     }
 
-    /** Export vector-backed PDF at true 300/600/900/1200 DPI photo resolution with ZERO OOM crash. */
+    /** Export lossless PDFBox PDF at crisp 300 DPI sheet raster with ZERO JPEG compression loss. */
     fun savePassportPdf(
         ctx: Context,
         croppedPhoto: Bitmap,
@@ -626,17 +634,21 @@ object PassportPhotoEngine {
         strokeWidthDpLike: Float,
         cutLines: Boolean
     ): ExportOutcome {
+        PDFBoxResourceLoader.init(ctx.applicationContext)
         val spec = computeSheetSpec(sheetType, count, widthIn, heightIn)
         val tile = buildPassportTile(croppedPhoto, widthIn, heightIn, dpi, bgColor, strokeColor, strokeWidthDpLike)
 
-        val pageWPt = (spec.sheetWidthIn * 72f).roundToInt().coerceAtLeast(72)
-        val pageHPt = (spec.sheetHeightIn * 72f).roundToInt().coerceAtLeast(72)
+        val pageWPt = spec.sheetWidthIn * 72f
+        val pageHPt = spec.sheetHeightIn * 72f
+        val renderDpi = if (sheetType == PassportSheetType.SINGLE) dpi.coerceIn(300, 600) else 300
+        val sheetW = (spec.sheetWidthIn * renderDpi).roundToInt().coerceIn(100, 4096)
+        val sheetH = (spec.sheetHeightIn * renderDpi).roundToInt().coerceIn(100, 4096)
 
         val tag = when (sheetType) {
-            PassportSheetType.SINGLE -> "Passport_${dpi}dpi"
-            PassportSheetType.A4_6X7 -> "Passport_A4_6x7_${count}pcs_${dpi}dpi"
-            PassportSheetType.A4_5X6 -> "Passport_A4_5x6_${count}pcs_${dpi}dpi"
-            PassportSheetType.A4_5X7 -> "Passport_A4_5x7_${count}pcs_${dpi}dpi"
+            PassportSheetType.SINGLE -> "Passport_${renderDpi}dpi"
+            PassportSheetType.A4_6X7 -> "Passport_A4_6x7_${count}pcs_${renderDpi}dpi"
+            PassportSheetType.A4_5X6 -> "Passport_A4_5x6_${count}pcs_${renderDpi}dpi"
+            PassportSheetType.A4_5X7 -> "Passport_A4_5x7_${count}pcs_${renderDpi}dpi"
         }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "${tag}_${System.currentTimeMillis()}.pdf")
@@ -646,26 +658,34 @@ object PassportPhotoEngine {
         }
         val resolver = ctx.contentResolver
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Could not create PDF")
+        val sheetBmp = try {
+            Bitmap.createBitmap(sheetW, sheetH, Bitmap.Config.ARGB_8888)
+        } catch (e: OutOfMemoryError) {
+            tile.recycle()
+            throw e
+        }
         try {
+            drawPassportSheet(Canvas(sheetBmp), tile, spec, sheetW.toFloat(), sheetH.toFloat(), cutLines)
             resolver.openOutputStream(uri)?.use { out ->
-                val doc = PdfDocument()
-                try {
-                    val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWPt, pageHPt, 1).create())
-                    drawPassportSheet(page.canvas, tile, spec, pageWPt.toFloat(), pageHPt.toFloat(), cutLines)
-                    doc.finishPage(page)
-                    doc.writeTo(out)
-                } finally {
-                    doc.close()
+                PDDocument().use { doc ->
+                    val page = PDPage(PDRectangle(pageWPt, pageHPt))
+                    doc.addPage(page)
+                    val pdImg = LosslessFactory.createFromImage(doc, sheetBmp)
+                    PDPageContentStream(doc, page).use { cs ->
+                        cs.drawImage(pdImg, 0f, 0f, pageWPt, pageHPt)
+                    }
+                    doc.save(out)
                 }
             } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            return ExportOutcome("Saved ${renderDpi} DPI PDF", renderDpi, uri)
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e
         } finally {
+            sheetBmp.recycle()
             tile.recycle()
         }
-        return ExportOutcome("Saved ${dpi} DPI PDF to Download/Eprint", dpi)
     }
 
     /** Direct Android PrintManager job preserving exact physical mm/inch dimensions. */

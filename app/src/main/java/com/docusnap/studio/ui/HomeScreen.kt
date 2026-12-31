@@ -853,7 +853,34 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                         )
                         Column(Modifier.weight(1f)) {
                             Text(doc.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${(doc.sizeBytes / 1024L).coerceAtLeast(1L)} KB", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val sizeLabel = if (doc.sizeBytes >= 1024L * 1024L) {
+                                String.format(java.util.Locale.US, "%.2f MB", doc.sizeBytes / (1024f * 1024f))
+                            } else {
+                                "${(doc.sizeBytes / 1024L).coerceAtLeast(1L)} KB"
+                            }
+                            Text(sizeLabel, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(
+                            onClick = {
+                                try {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = doc.mime
+                                        putExtra(Intent.EXTRA_STREAM, doc.uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    ctx.startActivity(Intent.createChooser(shareIntent, "Share via"))
+                                } catch (_: Exception) {
+                                    EprintNotifier.notifyError("Share failed")
+                                }
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Share,
+                                contentDescription = "Share file",
+                                tint = Color(0xFF2DD4BF),
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                         IconButton(
                             onClick = { hideOne(doc.uri) },

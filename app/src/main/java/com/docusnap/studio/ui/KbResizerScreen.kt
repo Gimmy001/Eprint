@@ -149,10 +149,10 @@ fun KbResizerScreen(onBack: () -> Unit) {
         busyText = "Saving to Gallery..."
         scope.launch(Dispatchers.IO) {
             try {
-                KbResizerEngine.saveCompressedImage(ctx, res)
+                val uri = KbResizerEngine.saveCompressedImage(ctx, res)
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyImageSaved()
+                    EprintNotifier.notifyImageSaved(savedUri = uri, mime = res.format.mime)
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {

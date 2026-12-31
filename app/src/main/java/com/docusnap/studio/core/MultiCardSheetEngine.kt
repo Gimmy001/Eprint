@@ -14,6 +14,12 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.provider.MediaStore
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 import kotlin.math.roundToInt
@@ -173,6 +179,34 @@ object MultiCardSheetEngine {
         return jpeg
     }
 
+    private fun writePagesLosslessPdf(
+        ctx: Context,
+        out: java.io.OutputStream,
+        pages: List<List<MultiDocRow>>,
+        cutLines: Boolean,
+        roundCorners: Boolean,
+        largeFill: Boolean
+    ) {
+        PDFBoxResourceLoader.init(ctx.applicationContext)
+        PDDocument().use { doc ->
+            pages.forEach { sheetRows ->
+                val bmp = Bitmap.createBitmap(A4W, A4H, Bitmap.Config.ARGB_8888)
+                try {
+                    drawSheet(Canvas(bmp), sheetRows, cutLines, roundCorners, largeFill)
+                    val page = PDPage(PDRectangle(595.28f, 841.89f))
+                    doc.addPage(page)
+                    val pdImg = LosslessFactory.createFromImage(doc, bmp)
+                    PDPageContentStream(doc, page).use { cs ->
+                        cs.drawImage(pdImg, 0f, 0f, 595.28f, 841.89f)
+                    }
+                } finally {
+                    bmp.recycle()
+                }
+            }
+            doc.save(out)
+        }
+    }
+
     fun saveJpg(
         ctx: Context,
         rows: List<MultiDocRow>,
@@ -180,27 +214,31 @@ object MultiCardSheetEngine {
         roundCorners: Boolean,
         largeFill: Boolean,
         requestedDpi: Int
-    ) {
+    ): Uri {
         val effDpi = PdfCardSlicerEngine.effectiveCardDpi(requestedDpi)
         val scale = (effDpi / 300f).coerceIn(1f, 2f)
         val outW = (A4W * scale).roundToInt()
         val outH = (A4H * scale).roundToInt()
+        var actualDpi = (300f * scale).roundToInt()
         val bmp = try {
             Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         } catch (_: OutOfMemoryError) {
+            actualDpi = 300
             Bitmap.createBitmap(A4W, A4H, Bitmap.Config.ARGB_8888)
         }
-        val cv = Canvas(bmp)
-        cv.scale(bmp.width / A4W.toFloat(), bmp.height / A4H.toFloat())
-        drawSheet(cv, rows, cutLines, roundCorners, largeFill)
-
         val baos = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, 95, baos)
-        bmp.recycle()
-        val tagged = injectJpegDpi(baos.toByteArray(), requestedDpi)
+        try {
+            val cv = Canvas(bmp)
+            cv.scale(bmp.width / A4W.toFloat(), bmp.height / A4H.toFloat())
+            drawSheet(cv, rows, cutLines, roundCorners, largeFill)
+            bmp.compress(Bitmap.CompressFormat.JPEG, 100, baos)
+        } finally {
+            bmp.recycle()
+        }
+        val tagged = injectJpegDpi(baos.toByteArray(), actualDpi)
 
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "Multi_Card_A4_${requestedDpi}dpi_${System.currentTimeMillis()}.jpg")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "Multi_Card_A4_${actualDpi}dpi_${System.currentTimeMillis()}.jpg")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
             put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Eprint")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -210,6 +248,7 @@ object MultiCardSheetEngine {
         try {
             resolver.openOutputStream(uri)?.use { it.write(tagged) } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            return uri
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e
@@ -222,7 +261,7 @@ object MultiCardSheetEngine {
         cutLines: Boolean,
         roundCorners: Boolean,
         largeFill: Boolean
-    ) {
+    ): Uri {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "Multi_Card_A4_${System.currentTimeMillis()}.pdf")
             put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
@@ -233,18 +272,10 @@ object MultiCardSheetEngine {
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Could not create PDF")
         try {
             resolver.openOutputStream(uri)?.use { out ->
-                val doc = PdfDocument()
-                try {
-                    val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
-                    page.canvas.scale(595f / A4W, 842f / A4H)
-                    drawSheet(page.canvas, rows, cutLines, roundCorners, largeFill)
-                    doc.finishPage(page)
-                    doc.writeTo(out)
-                } finally {
-                    doc.close()
-                }
+                writePagesLosslessPdf(ctx, out, listOf(rows), cutLines, roundCorners, largeFill)
             } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            return uri
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e
@@ -325,24 +356,28 @@ object MultiCardSheetEngine {
         var lastUri: Uri? = null
 
         nonEmpty.forEachIndexed { idx, sheetRows ->
+            var actualDpi = (300f * scale).roundToInt()
             val bmp = try {
                 Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             } catch (_: OutOfMemoryError) {
+                actualDpi = 300
                 Bitmap.createBitmap(A4W, A4H, Bitmap.Config.ARGB_8888)
             }
-            val cv = Canvas(bmp)
-            cv.scale(bmp.width / A4W.toFloat(), bmp.height / A4H.toFloat())
-            drawSheet(cv, sheetRows, cutLines, roundCorners, largeFill)
-
             val baos = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.JPEG, 95, baos)
-            bmp.recycle()
-            val tagged = injectJpegDpi(baos.toByteArray(), requestedDpi)
+            try {
+                val cv = Canvas(bmp)
+                cv.scale(bmp.width / A4W.toFloat(), bmp.height / A4H.toFloat())
+                drawSheet(cv, sheetRows, cutLines, roundCorners, largeFill)
+                bmp.compress(Bitmap.CompressFormat.JPEG, 100, baos)
+            } finally {
+                bmp.recycle()
+            }
+            val tagged = injectJpegDpi(baos.toByteArray(), actualDpi)
 
             val fileName = if (nonEmpty.size == 1) {
-                "Multi_Card_A4_${requestedDpi}dpi_${ts}.jpg"
+                "Multi_Card_A4_${actualDpi}dpi_${ts}.jpg"
             } else {
-                "Multi_Card_A4_P${idx + 1}_${requestedDpi}dpi_${ts}.jpg"
+                "Multi_Card_A4_P${idx + 1}_${actualDpi}dpi_${ts}.jpg"
             }
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
@@ -363,7 +398,7 @@ object MultiCardSheetEngine {
         return lastUri
     }
 
-    /** Export all non-empty A4 sheets into ONE single multi-page PDF in Download/Eprint. Returns Uri for quick preview. */
+    /** Export all non-empty A4 sheets into ONE single lossless multi-page PDF in Download/Eprint. Returns Uri for quick preview. */
     fun saveMultiPagePdf(
         ctx: Context,
         pages: List<List<MultiDocRow>>,
@@ -384,18 +419,7 @@ object MultiCardSheetEngine {
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Could not create PDF")
         try {
             resolver.openOutputStream(uri)?.use { out ->
-                val doc = PdfDocument()
-                try {
-                    nonEmpty.forEachIndexed { idx, sheetRows ->
-                        val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, idx + 1).create())
-                        page.canvas.scale(595f / A4W, 842f / A4H)
-                        drawSheet(page.canvas, sheetRows, cutLines, roundCorners, largeFill)
-                        doc.finishPage(page)
-                    }
-                    doc.writeTo(out)
-                } finally {
-                    doc.close()
-                }
+                writePagesLosslessPdf(ctx, out, nonEmpty, cutLines, roundCorners, largeFill)
             } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             return uri
@@ -405,7 +429,7 @@ object MultiCardSheetEngine {
         }
     }
 
-    /** Render all non-empty A4 sheets to a temp PDF in cacheDir for 1-tap WhatsApp/Gmail sharing. */
+    /** Render all non-empty A4 sheets to a temp lossless PDF in cacheDir for 1-tap WhatsApp/Gmail sharing. */
     fun writeMultiPagePdfToCache(
         ctx: Context,
         pages: List<List<MultiDocRow>>,
@@ -415,20 +439,9 @@ object MultiCardSheetEngine {
     ): java.io.File? {
         val nonEmpty = pages.filter { it.isNotEmpty() }
         if (nonEmpty.isEmpty()) return null
-        val outFile = java.io.File(ctx.cacheDir, "Multi_Card_Share_${System.currentTimeMillis()}.pdf")
+        val outFile = java.io.File(ctx.cacheDir, "Multi_Card_Share_${System.nanoTime()}.pdf")
         outFile.outputStream().use { out ->
-            val doc = PdfDocument()
-            try {
-                nonEmpty.forEachIndexed { idx, sheetRows ->
-                    val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, idx + 1).create())
-                    page.canvas.scale(595f / A4W, 842f / A4H)
-                    drawSheet(page.canvas, sheetRows, cutLines, roundCorners, largeFill)
-                    doc.finishPage(page)
-                }
-                doc.writeTo(out)
-            } finally {
-                doc.close()
-            }
+            writePagesLosslessPdf(ctx, out, nonEmpty, cutLines, roundCorners, largeFill)
         }
         return outFile
     }

@@ -959,6 +959,7 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
     }
 
     if (showPwDialog && lockedFile != null) {
+        var showPw by remember { mutableStateOf(false) }
         val cancelPw = {
             showPwDialog = false
             pwInput = ""
@@ -976,7 +977,16 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                         onValueChange = { pwInput = it; pwError = null },
                         label = { Text("Password", color = Color(0xFF2DD4BF)) },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPw) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPw = !showPw }) {
+                                Icon(
+                                    if (showPw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showPw) "Hide" else "Show",
+                                    tint = Color(0xFF2DD4BF)
+                                )
+                            }
+                        },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White,

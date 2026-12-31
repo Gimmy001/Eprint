@@ -4,9 +4,16 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.*
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.os.*
 import android.print.*
 import android.provider.MediaStore
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import java.io.FileOutputStream
 import java.io.OutputStream
 
@@ -99,6 +106,33 @@ fun writePdf(
     } finally { doc.close() }
 }
 
+fun writePdfLossless(
+    ctx: Context,
+    out: OutputStream,
+    cards: List<Bitmap?>,
+    copies: Int,
+    cut: Boolean,
+    largeFill: Boolean = false,
+    roundCorners: Boolean = false
+) {
+    PDFBoxResourceLoader.init(ctx.applicationContext)
+    val b = Bitmap.createBitmap(A4W, A4H, Bitmap.Config.ARGB_8888)
+    try {
+        drawSheet(Canvas(b), cards, copies, cut, largeFill, roundCorners)
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle(595.28f, 841.89f))
+            doc.addPage(page)
+            val pdImg = LosslessFactory.createFromImage(doc, b)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.drawImage(pdImg, 0f, 0f, 595.28f, 841.89f)
+            }
+            doc.save(out)
+        }
+    } finally {
+        b.recycle()
+    }
+}
+
 private fun injectSheetJpegDpi(jpeg: ByteArray, dpi: Int): ByteArray {
     val safeDpi = dpi.coerceIn(72, 2400)
     val hi = ((safeDpi shr 8) and 0xFF).toByte()
@@ -147,7 +181,7 @@ fun writeJpg(
             cv.scale(cw.toFloat() / A4W, ch.toFloat() / A4H)
             drawSheet(cv, cards, copies, cut, largeFill, roundCorners)
             val baos = java.io.ByteArrayOutputStream()
-            b.compress(Bitmap.CompressFormat.JPEG, 96, baos)
+            b.compress(Bitmap.CompressFormat.JPEG, 100, baos)
             b.recycle()
             out.write(injectSheetJpegDpi(baos.toByteArray(), d))
             return
@@ -159,14 +193,14 @@ fun writeJpg(
     try {
         drawSheet(Canvas(b), cards, copies, cut, largeFill, roundCorners)
         val baos = java.io.ByteArrayOutputStream()
-        b.compress(Bitmap.CompressFormat.JPEG, 95, baos)
+        b.compress(Bitmap.CompressFormat.JPEG, 100, baos)
         out.write(injectSheetJpegDpi(baos.toByteArray(), 300))
     } finally {
         b.recycle()
     }
 }
 
-fun save(ctx: Context, pdf: Boolean, write: (OutputStream) -> Unit) {
+fun save(ctx: Context, pdf: Boolean, write: (OutputStream) -> Unit): Uri {
     val collection = if (pdf) MediaStore.Downloads.EXTERNAL_CONTENT_URI
     else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     val values = ContentValues().apply {
@@ -180,6 +214,7 @@ fun save(ctx: Context, pdf: Boolean, write: (OutputStream) -> Unit) {
     try {
         resolver.openOutputStream(uri)?.use(write) ?: error("Could not open stream")
         resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        return uri
     } catch (e: Exception) {
         resolver.delete(uri, null, null)
         throw e

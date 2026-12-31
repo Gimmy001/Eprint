@@ -105,7 +105,7 @@ object KbResizerEngine {
             prioritizeSharpQuality -> 68
             else -> 48
         }
-        val qualityCeil = 94
+        val qualityCeil = 100
 
         // Smart initial long-edge cap based on target KB (avoids compressing 4000px photos into 50KB at Q12!)
         val hasCustomSize = customWpx != null && customHpx != null
@@ -279,7 +279,7 @@ object KbResizerEngine {
     }
 
     /** Save final compressed image permanently to Pictures/Eprint ONLY when user taps Save. */
-    fun saveCompressedImage(ctx: Context, result: CompressedImageResult, prefix: String = "Compressed_Img"): String {
+    fun saveCompressedImage(ctx: Context, result: CompressedImageResult, prefix: String = "Compressed_Img"): Uri {
         val name = "${prefix}_${result.sizeBytes / 1024}KB_${System.currentTimeMillis()}.${result.format.ext}"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -292,7 +292,7 @@ object KbResizerEngine {
         try {
             resolver.openOutputStream(uri)?.use { it.write(result.bytes) } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            return "Saved ${formatSize(result.sizeBytes)} (${result.width}×${result.height} • Q${result.qualityUsed}%) to Pictures/Eprint"
+            return uri
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e

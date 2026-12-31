@@ -3,6 +3,7 @@ package com.docusnap.studio.core
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.*
+import android.net.Uri
 import android.provider.MediaStore
 import java.io.ByteArrayOutputStream
 import java.nio.FloatBuffer
@@ -559,7 +560,7 @@ object BgRemoverEngine {
     }
 
     /** Save cutout directly to Pictures/Eprint via MediaStore (PNG transparent or 96% JPG on color). */
-    fun saveCutoutToGallery(ctx: Context, working: Bitmap, bgColorInt: Int?): String {
+    fun saveCutoutToGallery(ctx: Context, working: Bitmap, bgColorInt: Int?): Uri {
         val isPng = bgColorInt == null
         val displayName = if (isPng) "BG_Removed_Photo_${System.currentTimeMillis()}.png" else "BG_Removed_Photo_${System.currentTimeMillis()}.jpg"
         val mime = if (isPng) "image/png" else "image/jpeg"
@@ -582,14 +583,14 @@ object BgRemoverEngine {
                         val cv = Canvas(flat)
                         cv.drawColor(bgColorInt ?: Color.WHITE)
                         cv.drawBitmap(working, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-                        flat.compress(Bitmap.CompressFormat.JPEG, 96, out)
+                        flat.compress(Bitmap.CompressFormat.JPEG, 100, out)
                     } finally {
                         flat.recycle()
                     }
                 }
             } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            return if (isPng) "Saved transparent PNG to Pictures/Eprint" else "Saved HD JPG to Pictures/Eprint"
+            return uri
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e

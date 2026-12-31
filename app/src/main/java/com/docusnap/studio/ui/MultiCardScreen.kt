@@ -1208,12 +1208,18 @@ fun MultiCardScreen(onBack: () -> Unit) {
 
     // PDF Password Unlock Dialog
     if (showPasswordDialog && lockedPdfFile != null) {
+        var showPw by remember { mutableStateOf(false) }
         val hint = when (pendingPdfType) {
             SlicerCardType.AADHAAR -> "Hint: First 4 letters of name (CAPITALS) + Birth Year (e.g. RAMK1995)"
             SlicerCardType.PAN -> "Hint: Date of Birth as DDMMYYYY (e.g. 15081995)"
             SlicerCardType.VOTER -> "Enter PDF password"
         }
-        Dialog(onDismissRequest = { showPasswordDialog = false }) {
+        val cancelPw = {
+            showPasswordDialog = false
+            passwordInput = ""
+            passwordError = null
+        }
+        Dialog(onDismissRequest = cancelPw) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = Color(0xFF13242E),
@@ -1227,7 +1233,16 @@ fun MultiCardScreen(onBack: () -> Unit) {
                         onValueChange = { passwordInput = it; passwordError = null },
                         label = { Text("Password", color = Color(0xFF2DD4BF)) },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPw) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPw = !showPw }) {
+                                Icon(
+                                    if (showPw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showPw) "Hide" else "Show",
+                                    tint = Color(0xFF2DD4BF)
+                                )
+                            }
+                        },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White,
@@ -1240,13 +1255,19 @@ fun MultiCardScreen(onBack: () -> Unit) {
                         Text(it, color = Color(0xFFF87171), fontSize = 11.sp)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { showPasswordDialog = false }, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(onClick = cancelPw, modifier = Modifier.weight(1f)) {
                             Text("Cancel", color = Color(0xFFCBD5E1))
                         }
                         Button(
+                            enabled = !isBusy && passwordInput.isNotBlank(),
                             onClick = {
                                 val f = lockedPdfFile ?: return@Button
-                                slicePdfAuto(f, pendingPdfType, passwordInput)
+                                val trimmed = passwordInput.trim()
+                                if (trimmed.isEmpty()) {
+                                    passwordError = "Enter password"
+                                } else {
+                                    slicePdfAuto(f, pendingPdfType, trimmed)
+                                }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
                             modifier = Modifier.weight(1f)

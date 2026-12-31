@@ -94,8 +94,8 @@ object EprintNotifier {
         )
     }
 
-    fun notifySaved(isPdf: Boolean, savedUri: Uri? = null) {
-        if (isPdf) notifyPdfSaved(savedUri) else notifyImageSaved(savedUri)
+    fun notifySaved(isPdf: Boolean, savedUri: Uri? = null, mime: String = "image/jpeg") {
+        if (isPdf) notifyPdfSaved(savedUri) else notifyImageSaved(savedUri, mime)
     }
 
     fun notifyError(shortMessage: String) {

@@ -234,17 +234,42 @@ fun RedactScreen(onBack: () -> Unit) {
         scope.launch(Dispatchers.IO) {
             try {
                 val finalBmp = RedactEngine.renderRedactedBitmap(base, snapshot)
-                if (asPdf) RedactEngine.saveRedactedPdf(ctx, finalBmp)
+                val savedUri = if (asPdf) RedactEngine.saveRedactedPdf(ctx, finalBmp)
                 else RedactEngine.saveRedactedJpg(ctx, finalBmp)
                 finalBmp.recycle()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifySaved(isPdf = asPdf)
+                    EprintNotifier.notifySaved(isPdf = asPdf, savedUri = savedUri)
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintNotifier.notifyError("Save failed")
+                }
+            }
+        }
+    }
+
+    fun shareSafeCopy() {
+        val base = pageBmp ?: return
+        showSaveDialog = false
+        isBusy = true
+        busyLabel = "Preparing safe share..."
+        val snapshot = regions.toList()
+        scope.launch(Dispatchers.IO) {
+            try {
+                val finalBmp = RedactEngine.renderRedactedBitmap(base, snapshot)
+                val outFile = File(ctx.cacheDir, "Masked_Share_${System.nanoTime()}.jpg")
+                outFile.outputStream().use { finalBmp.compress(Bitmap.CompressFormat.JPEG, 100, it) }
+                finalBmp.recycle()
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintShareHelper.shareCacheFile(ctx, outFile, "image/jpeg", "Share Safe Document")
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError("Share failed")
                 }
             }
         }
@@ -1068,8 +1093,24 @@ fun RedactScreen(onBack: () -> Unit) {
                             Text("Save JPG", fontWeight = FontWeight.Bold)
                         }
                     }
-                    TextButton(onClick = { showSaveDialog = false }, modifier = Modifier.align(Alignment.End)) {
-                        Text("Cancel", color = Color(0xFF94A3B8))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { shareSafeCopy() },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFF2DD4BF)),
+                            modifier = Modifier.weight(1f).height(40.dp)
+                        ) {
+                            Icon(Icons.Default.Share, null, tint = Color(0xFF2DD4BF), modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Share", color = Color(0xFF2DD4BF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { showSaveDialog = false }) {
+                            Text("Cancel", color = Color(0xFF94A3B8))
+                        }
                     }
                 }
             }

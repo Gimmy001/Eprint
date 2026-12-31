@@ -518,7 +518,10 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                 )
                 withContext(Dispatchers.Main) {
                     isProcessing = false
-                    EprintNotifier.notifyImageSaved()
+                    EprintNotifier.notifyImageSaved(savedUri = res.savedUri, mime = "image/jpeg")
+                    if (res.actualDpi < selectedDpi) {
+                        EprintNotifier.notifyInfo("Saved at ${res.actualDpi} DPI (use PDF for max)")
+                    }
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -541,7 +544,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                 )
                 withContext(Dispatchers.Main) {
                     isProcessing = false
-                    EprintNotifier.notifyPdfSaved()
+                    EprintNotifier.notifyPdfSaved(savedUri = res.savedUri)
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {

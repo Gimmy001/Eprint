@@ -271,12 +271,13 @@ fun BgRemoverScreen(onBack: () -> Unit) {
         isProcessing = true
         processingLabel = if (selectedBackdrop.androidColor == null) "Saving transparent PNG..." else "Saving HD JPG..."
         val bgCol = selectedBackdrop.androidColor
+        val mime = if (bgCol == null) "image/png" else "image/jpeg"
         scope.launch(Dispatchers.IO) {
             try {
-                BgRemoverEngine.saveCutoutToGallery(ctx, bmp, bgCol)
+                val uri = BgRemoverEngine.saveCutoutToGallery(ctx, bmp, bgCol)
                 withContext(Dispatchers.Main) {
                     isProcessing = false
-                    EprintNotifier.notifyImageSaved()
+                    EprintNotifier.notifyImageSaved(savedUri = uri, mime = mime)
                 }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {

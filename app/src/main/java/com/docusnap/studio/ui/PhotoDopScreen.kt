@@ -333,10 +333,10 @@ fun PhotoDopScreen(onBack: () -> Unit) {
         isBusy = true
         scope.launch(Dispatchers.IO) {
             try {
-                KbResizerEngine.saveCompressedImage(ctx, res, prefix = "Photo_DOP")
+                val uri = KbResizerEngine.saveCompressedImage(ctx, res, prefix = "Photo_DOP")
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyImageSaved()
+                    EprintNotifier.notifyImageSaved(savedUri = uri, mime = res.format.mime)
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {

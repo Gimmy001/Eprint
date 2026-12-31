@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.net.Uri
 import android.provider.MediaStore
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -278,7 +279,7 @@ object RedactEngine {
     }
 
     /** Save redacted bitmap as crisp high-quality JPG to Pictures/Eprint. */
-    fun saveRedactedJpg(ctx: Context, bmp: Bitmap) {
+    fun saveRedactedJpg(ctx: Context, bmp: Bitmap): Uri {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "Masked_Doc_${System.currentTimeMillis()}.jpg")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
@@ -292,6 +293,7 @@ object RedactEngine {
                 bmp.compress(Bitmap.CompressFormat.JPEG, 100, out)
             } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            return uri
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e
@@ -299,7 +301,7 @@ object RedactEngine {
     }
 
     /** Save redacted bitmap as a clean lossless single-page PDF to Download/Eprint. */
-    fun saveRedactedPdf(ctx: Context, bmp: Bitmap) {
+    fun saveRedactedPdf(ctx: Context, bmp: Bitmap): Uri {
         PDFBoxResourceLoader.init(ctx.applicationContext)
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "Masked_Doc_${System.currentTimeMillis()}.pdf")
@@ -314,6 +316,7 @@ object RedactEngine {
                 writeBitmapPdf(out, bmp)
             } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            return uri
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e
