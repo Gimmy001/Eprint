@@ -129,7 +129,7 @@ object RedactEngine {
             for ((raw, box) in textLines) {
                 val upper = raw.uppercase()
                 val label = when {
-                    vidRegex.containsMatchIn(upper) || upper.contains("VID") && upper.count { it.isDigit() } >= 12 -> "VID"
+                    vidRegex.containsMatchIn(upper) || (Regex("\\bVID\\b").containsMatchIn(upper) && upper.count { it.isDigit() } >= 12) -> "VID"
                     aadhaarRegex.containsMatchIn(upper) -> "Aadhaar"
                     panRegex.containsMatchIn(upper) -> "PAN"
                     epicRegex.containsMatchIn(upper) -> "EPIC"

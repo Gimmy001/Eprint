@@ -52,6 +52,26 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         EprintLang.init(this)
+        val cacheDirRef = cacheDir
+        Thread {
+            try {
+                cacheDirRef.listFiles()?.forEach { f ->
+                    val n = f.name
+                    if (f.isFile && n != "draft_0.jpg" && n != "draft_1.jpg") {
+                        val staleTemp = n.startsWith("slicer_src_") ||
+                            n.startsWith("slicer_unlocked_") ||
+                            n.startsWith("pdf_unlocked_") ||
+                            n.startsWith("Merged_PDF_") ||
+                            n.startsWith("Split_PDF_") ||
+                            n.startsWith("Multi_Card_Share_") ||
+                            n.startsWith("Image_to_PDF_Share_") ||
+                            n.startsWith("Cropped_Share_") ||
+                            n.contains("_cam_")
+                        if (staleTemp) f.delete()
+                    }
+                }
+            } catch (_: Exception) {}
+        }.start()
         val prefs = getSharedPreferences("eprint_prefs", Context.MODE_PRIVATE)
         setContent {
             val sysDark = isSystemInDarkTheme()
@@ -109,14 +129,16 @@ private fun App(
     }
     var activeTool by rememberSaveable { mutableStateOf("home") } // "home" or "id_card_a4"
     var slot by rememberSaveable { mutableIntStateOf(0) }
+    var pendingScanSlot by rememberSaveable { mutableIntStateOf(0) }
     var cropping by remember { mutableStateOf<Bitmap?>(null) }
-    var lastBackPress by remember { mutableLongStateOf(0L) }
 
     fun put(i: Int, b: Bitmap) {
         cards[i] = b
         cropping = null
         scope.launch(Dispatchers.IO) {
-            draft(i).outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 96, it) }
+            try {
+                draft(i).outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 96, it) }
+            } catch (_: Exception) {}
         }
     }
     fun open(uri: Uri, then: (Bitmap) -> Unit) = scope.launch {
@@ -127,7 +149,10 @@ private fun App(
         }
     }
 
-    val scan = rememberScanner { uri -> open(uri) { put(slot, it) } }
+    val scan = rememberScanner { uri ->
+        val target = pendingScanSlot
+        open(uri) { put(target, it) }
+    }
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri != null) open(uri) { cropping = it }
     }
@@ -142,7 +167,7 @@ private fun App(
                 StudioScreen(
                     cards = cards,
                     onPick = { slot = it; picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
-                    onScan = { slot = it; scan() },
+                    onScan = { slot = it; pendingScanSlot = it; scan() },
                     onBack = { activeTool = "home" }
                 )
             }

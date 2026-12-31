@@ -58,6 +58,7 @@ import com.docusnap.studio.core.PdfCardSlicerEngine
 import com.docusnap.studio.core.PdfPasswordRequiredException
 import com.docusnap.studio.core.PdfWrongPasswordException
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
@@ -253,10 +254,12 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
     var busyText by remember { mutableStateOf("") }
     var showPreviewDialog by remember { mutableStateOf(false) }
     var previewPages by remember { mutableStateOf<List<MergePreviewPage>>(emptyList()) }
+    val pendingMergeQueue = remember { ArrayDeque<Pair<File, String>>() }
 
     fun openMergePreview() {
         if (mergeList.isEmpty()) return
         val snap = mergeList.toList()
+        val totalPages = snap.sumOf { it.pageCount }
         isBusy = true
         busyText = "Preparing preview..."
         scope.launch(Dispatchers.IO) {
@@ -268,12 +271,17 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                 } else {
                     previewPages = pages
                     showPreviewDialog = true
+                    if (totalPages > 40) {
+                        EprintNotifier.notifyInfo("First 40 of $totalPages pages shown")
+                    }
                 }
             }
         }
     }
 
-    fun ingestPdf(file: File, name: String, password: String?) {
+    lateinit var processNextQueuedMerge: () -> Unit
+
+    fun ingestPdf(file: File, name: String, password: String?, fromQueue: Boolean = false) {
         isBusy = true
         busyText = "Reading PDF..."
         scope.launch(Dispatchers.IO) {
@@ -286,6 +294,7 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                         showPwDialog = false; pwInput = ""; pwError = null; lockedFile = null
                         isBusy = false
                         EprintHaptics.confirm(view)
+                        if (fromQueue || pendingMergeQueue.isNotEmpty()) processNextQueuedMerge()
                     }
                 } else {
                     val thumbs = renderThumbnails(ready)
@@ -298,11 +307,14 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                         showPwDialog = false; pwInput = ""; pwError = null; lockedFile = null
                         isBusy = false
                         EprintHaptics.confirm(view)
+                        if (count > 60) {
+                            EprintNotifier.notifyInfo("First 60 of $count pages shown")
+                        }
                     }
                 }
             } catch (_: PdfPasswordRequiredException) {
                 withContext(Dispatchers.Main) {
-                    isBusy = false; lockedFile = file; lockedName = name; pwError = null; showPwDialog = true
+                    isBusy = false; lockedFile = file; lockedName = name; pwInput = ""; pwError = null; showPwDialog = true
                 }
             } catch (_: PdfWrongPasswordException) {
                 withContext(Dispatchers.Main) {
@@ -310,23 +322,45 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    isBusy = false; showPwDialog = false
+                    isBusy = false; showPwDialog = false; pwInput = ""; lockedFile = null
                     EprintNotifier.notifyError("Cannot read PDF")
+                    if (fromQueue || pendingMergeQueue.isNotEmpty()) processNextQueuedMerge()
                 }
             }
         }
     }
 
+    processNextQueuedMerge = {
+        val next = pendingMergeQueue.removeFirstOrNull()
+        if (next != null) {
+            ingestPdf(next.first, next.second, null, fromQueue = true)
+        }
+    }
+
     val multiPdfPicker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
+            isBusy = true
+            busyText = "Adding ${uris.size} PDF(s)..."
             scope.launch(Dispatchers.IO) {
+                val copied = mutableListOf<Pair<File, String>>()
+                var failed = 0
                 uris.forEachIndexed { idx, uri ->
                     try {
                         val name = queryDisplayName(ctx, uri, "Document_${idx + 1}.pdf")
                         val tmp = PdfCardSlicerEngine.copyUriToTempPdf(ctx, uri, "merge_${System.nanoTime()}_$idx")
-                        withContext(Dispatchers.Main) { ingestPdf(tmp, name, null) }
+                        copied.add(tmp to name)
                     } catch (_: Exception) {
-                        withContext(Dispatchers.Main) { EprintNotifier.notifyError("Cannot open PDF") }
+                        failed++
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    if (failed > 0) EprintNotifier.notifyError("$failed PDF(s) skipped")
+                    if (copied.isEmpty()) {
+                        isBusy = false
+                    } else {
+                        pendingMergeQueue.addAll(copied)
+                        if (!showPwDialog) processNextQueuedMerge()
+                        else isBusy = false
                     }
                 }
             }
@@ -335,13 +369,18 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
 
     val singlePdfPicker = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri != null) {
+            isBusy = true
+            busyText = "Reading PDF..."
             scope.launch(Dispatchers.IO) {
                 try {
                     val name = queryDisplayName(ctx, uri, "Document.pdf")
                     val tmp = PdfCardSlicerEngine.copyUriToTempPdf(ctx, uri, "split_${System.nanoTime()}")
                     withContext(Dispatchers.Main) { ingestPdf(tmp, name, null) }
                 } catch (_: Exception) {
-                    withContext(Dispatchers.Main) { EprintNotifier.notifyError("Cannot open PDF") }
+                    withContext(Dispatchers.Main) {
+                        isBusy = false
+                        EprintNotifier.notifyError("Cannot open PDF")
+                    }
                 }
             }
         }
@@ -350,17 +389,17 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
     fun buildOutputPdfToCache(): File {
         PDFBoxResourceLoader.init(ctx.applicationContext)
         return if (mode == PdfCombineMode.MERGE) {
-            val out = File(ctx.cacheDir, "Merged_PDF_${System.currentTimeMillis()}.pdf")
+            val out = File(ctx.cacheDir, "Merged_PDF_${System.nanoTime()}.pdf")
             val merger = PDFMergerUtility()
             merger.destinationFileName = out.absolutePath
             mergeList.forEach { merger.addSource(it.file) }
-            merger.mergeDocuments(null)
+            merger.mergeDocuments(MemoryUsageSetting.setupTempFileOnly())
             out
         } else {
             val src = splitFile ?: error("No PDF loaded")
             val sorted = selectedPages.distinct().sorted()
             if (sorted.isEmpty()) error("Select at least 1 page")
-            val out = File(ctx.cacheDir, "Split_PDF_${System.currentTimeMillis()}.pdf")
+            val out = File(ctx.cacheDir, "Split_PDF_${System.nanoTime()}.pdf")
             PDDocument.load(src).use { inDoc ->
                 PDDocument().use { outDoc ->
                     sorted.forEach { pageIdx ->
@@ -892,7 +931,7 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { showPreviewDialog = false },
+                        onClick = { showPreviewDialog = false; previewPages = emptyList() },
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, Color(0xFF2DD4BF)),
                         modifier = Modifier.weight(1f).height(42.dp)
@@ -902,6 +941,7 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                     Button(
                         onClick = {
                             showPreviewDialog = false
+                            previewPages = emptyList()
                             saveResult()
                         },
                         enabled = canExport && !isBusy,
@@ -919,7 +959,14 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
     }
 
     if (showPwDialog && lockedFile != null) {
-        Dialog(onDismissRequest = { showPwDialog = false }) {
+        val cancelPw = {
+            showPwDialog = false
+            pwInput = ""
+            pwError = null
+            lockedFile = null
+            if (pendingMergeQueue.isNotEmpty()) processNextQueuedMerge()
+        }
+        Dialog(onDismissRequest = cancelPw) {
             Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF13242E), border = BorderStroke(1.5.dp, Color(0xFF2DD4BF))) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Unlock PDF", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
@@ -940,11 +987,19 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                     )
                     pwError?.let { Text(it, color = Color(0xFFF87171), fontSize = 11.sp) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { showPwDialog = false }, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(onClick = cancelPw, modifier = Modifier.weight(1f)) {
                             Text("Cancel", color = Color(0xFFCBD5E1))
                         }
                         Button(
-                            onClick = { lockedFile?.let { ingestPdf(it, lockedName, pwInput) } },
+                            enabled = !isBusy && pwInput.isNotBlank(),
+                            onClick = {
+                                val trimmed = pwInput.trim()
+                                if (trimmed.isEmpty()) {
+                                    pwError = "Enter password"
+                                } else {
+                                    lockedFile?.let { ingestPdf(it, lockedName, trimmed, fromQueue = true) }
+                                }
+                            },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
                             modifier = Modifier.weight(1f)
                         ) {

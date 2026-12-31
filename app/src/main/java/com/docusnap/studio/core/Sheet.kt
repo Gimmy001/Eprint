@@ -156,11 +156,14 @@ fun writeJpg(
         }
     }
     val b = Bitmap.createBitmap(A4W, A4H, Bitmap.Config.ARGB_8888)
-    drawSheet(Canvas(b), cards, copies, cut, largeFill, roundCorners)
-    val baos = java.io.ByteArrayOutputStream()
-    b.compress(Bitmap.CompressFormat.JPEG, 95, baos)
-    b.recycle()
-    out.write(injectSheetJpegDpi(baos.toByteArray(), 300))
+    try {
+        drawSheet(Canvas(b), cards, copies, cut, largeFill, roundCorners)
+        val baos = java.io.ByteArrayOutputStream()
+        b.compress(Bitmap.CompressFormat.JPEG, 95, baos)
+        out.write(injectSheetJpegDpi(baos.toByteArray(), 300))
+    } finally {
+        b.recycle()
+    }
 }
 
 fun save(ctx: Context, pdf: Boolean, write: (OutputStream) -> Unit) {
@@ -175,7 +178,7 @@ fun save(ctx: Context, pdf: Boolean, write: (OutputStream) -> Unit) {
     val resolver = ctx.contentResolver
     val uri = resolver.insert(collection, values) ?: error("Could not create file")
     try {
-        resolver.openOutputStream(uri)!!.use(write)
+        resolver.openOutputStream(uri)?.use(write) ?: error("Could not open stream")
         resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
     } catch (e: Exception) {
         resolver.delete(uri, null, null)

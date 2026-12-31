@@ -100,6 +100,7 @@ fun RedactScreen(onBack: () -> Unit) {
         if (regions.isEmpty()) {
             previewBmp = base
         } else {
+            kotlinx.coroutines.delay(90)
             val rendered = withContext(Dispatchers.Default) {
                 RedactEngine.renderRedactedBitmap(base, regions)
             }

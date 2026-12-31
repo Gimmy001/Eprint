@@ -297,9 +297,20 @@ object PassportPhotoEngine {
         val tile = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
         val cv = Canvas(tile)
         cv.drawColor(bgColor ?: Color.WHITE)
+        val srcRatio = croppedPhoto.width.toFloat() / croppedPhoto.height.toFloat().coerceAtLeast(1f)
+        val dstRatio = tw.toFloat() / th.toFloat().coerceAtLeast(1f)
+        val srcRect = if (srcRatio > dstRatio) {
+            val cw = (croppedPhoto.height * dstRatio).roundToInt().coerceIn(1, croppedPhoto.width)
+            val left = (croppedPhoto.width - cw) / 2
+            android.graphics.Rect(left, 0, left + cw, croppedPhoto.height)
+        } else {
+            val ch = (croppedPhoto.width / dstRatio).roundToInt().coerceIn(1, croppedPhoto.height)
+            val top = ((croppedPhoto.height - ch) * 0.25f).roundToInt().coerceIn(0, croppedPhoto.height - ch)
+            android.graphics.Rect(0, top, croppedPhoto.width, top + ch)
+        }
         cv.drawBitmap(
             croppedPhoto,
-            null,
+            srcRect,
             RectF(0f, 0f, tw.toFloat(), th.toFloat()),
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         )
@@ -543,27 +554,32 @@ object PassportPhotoEngine {
         var renderedBytes: ByteArray? = null
         var usedDpi = requestedDpi
 
-        for (tryDpi in candidateDpis) {
-            val cw = (spec.sheetWidthIn * tryDpi).roundToInt().coerceAtLeast(100)
-            val ch = (spec.sheetHeightIn * tryDpi).roundToInt().coerceAtLeast(100)
-            val pixelCount = cw.toLong() * ch.toLong()
-            if (sheetType != PassportSheetType.SINGLE && pixelCount > 40_000_000L && tryDpi > 300) {
-                continue
+        try {
+            for (tryDpi in candidateDpis) {
+                val cw = (spec.sheetWidthIn * tryDpi).roundToInt().coerceAtLeast(100)
+                val ch = (spec.sheetHeightIn * tryDpi).roundToInt().coerceAtLeast(100)
+                val pixelCount = cw.toLong() * ch.toLong()
+                if (sheetType != PassportSheetType.SINGLE && pixelCount > 40_000_000L && tryDpi > 300) {
+                    continue
+                }
+                var outBmp: Bitmap? = null
+                try {
+                    outBmp = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
+                    drawPassportSheet(Canvas(outBmp), tile, spec, cw.toFloat(), ch.toFloat(), cutLines)
+                    val baos = ByteArrayOutputStream()
+                    outBmp.compress(Bitmap.CompressFormat.JPEG, 96, baos)
+                    renderedBytes = injectJpegDpi(baos.toByteArray(), tryDpi)
+                    usedDpi = tryDpi
+                    break
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                } finally {
+                    outBmp?.recycle()
+                }
             }
-            try {
-                val outBmp = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
-                drawPassportSheet(Canvas(outBmp), tile, spec, cw.toFloat(), ch.toFloat(), cutLines)
-                val baos = ByteArrayOutputStream()
-                outBmp.compress(Bitmap.CompressFormat.JPEG, 96, baos)
-                outBmp.recycle()
-                renderedBytes = injectJpegDpi(baos.toByteArray(), tryDpi)
-                usedDpi = tryDpi
-                break
-            } catch (_: OutOfMemoryError) {
-                System.gc()
-            }
+        } finally {
+            tile.recycle()
         }
-        tile.recycle()
         val finalBytes = renderedBytes ?: error("Not enough memory to render JPG")
 
         val tag = when (sheetType) {
@@ -581,7 +597,7 @@ object PassportPhotoEngine {
         val resolver = ctx.contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Could not create image")
         try {
-            resolver.openOutputStream(uri)!!.use { it.write(finalBytes) }
+            resolver.openOutputStream(uri)?.use { it.write(finalBytes) } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
@@ -631,7 +647,7 @@ object PassportPhotoEngine {
         val resolver = ctx.contentResolver
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Could not create PDF")
         try {
-            resolver.openOutputStream(uri)!!.use { out ->
+            resolver.openOutputStream(uri)?.use { out ->
                 val doc = PdfDocument()
                 try {
                     val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWPt, pageHPt, 1).create())
@@ -641,7 +657,7 @@ object PassportPhotoEngine {
                 } finally {
                     doc.close()
                 }
-            }
+            } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         } catch (e: Exception) {
             resolver.delete(uri, null, null)

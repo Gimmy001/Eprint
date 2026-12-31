@@ -101,6 +101,11 @@ private fun cleanSignatureBitmap(src: Bitmap, inkBoost: Int): Bitmap {
 
     for (idx in pixels.indices) {
         val c = pixels[idx]
+        val a = (c ushr 24) and 0xFF
+        if (a < 128) {
+            pixels[idx] = AndroidColor.WHITE
+            continue
+        }
         val r = (c shr 16) and 0xFF
         val g = (c shr 8) and 0xFF
         val b = c and 0xFF
@@ -764,7 +769,8 @@ fun PhotoSignScreen(onBack: () -> Unit) {
                         }
                         Button(
                             onClick = {
-                                targetKb = kbTxt.toIntOrNull()?.coerceIn(5, 2000) ?: 50
+                                val parsed = kbTxt.toIntOrNull()?.coerceIn(5, 2000)
+                                if (parsed != null) targetKb = parsed
                                 showKbDialog = false
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),

@@ -73,12 +73,17 @@ data class RenderedPdfPage(
 
 object PdfCardSlicerEngine {
 
+    @Volatile
     private var pdfBoxInitialized = false
 
     private fun ensurePdfBox(ctx: Context) {
         if (!pdfBoxInitialized) {
-            PDFBoxResourceLoader.init(ctx.applicationContext)
-            pdfBoxInitialized = true
+            synchronized(this) {
+                if (!pdfBoxInitialized) {
+                    PDFBoxResourceLoader.init(ctx.applicationContext)
+                    pdfBoxInitialized = true
+                }
+            }
         }
     }
 
@@ -102,9 +107,10 @@ object PdfCardSlicerEngine {
         password: String? = null,
         maxLongSidePx: Int = 2800
     ): RenderedPdfPage {
-        val fileToRender = if (!password.isNullOrEmpty()) {
+        val createdUnlocked = !password.isNullOrEmpty()
+        val fileToRender = if (createdUnlocked) {
             ensurePdfBox(ctx)
-            val unlocked = File(ctx.cacheDir, "slicer_unlocked_${System.currentTimeMillis()}.pdf")
+            val unlocked = File(ctx.cacheDir, "slicer_unlocked_${System.nanoTime()}.pdf")
             try {
                 PDDocument.load(sourceFile, password).use { doc ->
                     doc.isAllSecurityToBeRemoved = true
@@ -122,20 +128,30 @@ object PdfCardSlicerEngine {
             sourceFile
         }
 
-        val pfd = ParcelFileDescriptor.open(fileToRender, ParcelFileDescriptor.MODE_READ_ONLY)
+        val pfd = try {
+            ParcelFileDescriptor.open(fileToRender, ParcelFileDescriptor.MODE_READ_ONLY)
+        } catch (e: Exception) {
+            if (createdUnlocked) fileToRender.delete()
+            throw e
+        }
         try {
             val renderer = try {
                 PdfRenderer(pfd)
             } catch (_: SecurityException) {
+                if (createdUnlocked) fileToRender.delete()
                 throw PdfPasswordRequiredException()
+            } catch (e: Exception) {
+                if (createdUnlocked) fileToRender.delete()
+                throw e
             }
             renderer.use { r ->
                 val count = r.pageCount.coerceAtLeast(1)
                 val safeIdx = pageIndex.coerceIn(0, count - 1)
                 r.openPage(safeIdx).use { page ->
-                    val ratio = maxLongSidePx.toFloat() / max(page.width, page.height).toFloat()
-                    val tw = (page.width * ratio).roundToInt().coerceAtLeast(600)
-                    val th = (page.height * ratio).roundToInt().coerceAtLeast(600)
+                    val maxDim = max(page.width, page.height).coerceAtLeast(1).toFloat()
+                    val ratio = maxLongSidePx.toFloat() / maxDim
+                    val tw = (page.width.coerceAtLeast(1) * ratio).roundToInt().coerceAtLeast(600)
+                    val th = (page.height.coerceAtLeast(1) * ratio).roundToInt().coerceAtLeast(600)
                     val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
                     Canvas(bmp).drawColor(Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
@@ -159,9 +175,10 @@ object PdfCardSlicerEngine {
                 val count = r.pageCount.coerceAtLeast(1)
                 val safeIdx = pageIndex.coerceIn(0, count - 1)
                 r.openPage(safeIdx).use { page ->
-                    val ratio = maxLongSidePx.toFloat() / max(page.width, page.height).toFloat()
-                    val tw = (page.width * ratio).roundToInt().coerceAtLeast(600)
-                    val th = (page.height * ratio).roundToInt().coerceAtLeast(600)
+                    val maxDim = max(page.width, page.height).coerceAtLeast(1).toFloat()
+                    val ratio = maxLongSidePx.toFloat() / maxDim
+                    val tw = (page.width.coerceAtLeast(1) * ratio).roundToInt().coerceAtLeast(600)
+                    val th = (page.height.coerceAtLeast(1) * ratio).roundToInt().coerceAtLeast(600)
                     val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
                     Canvas(bmp).drawColor(Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)

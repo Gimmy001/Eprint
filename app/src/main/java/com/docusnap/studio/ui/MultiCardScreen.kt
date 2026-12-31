@@ -168,14 +168,24 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     password = password,
                     maxLongSidePx = 3508
                 )
-                val (frontQuad, backQuad) = PdfCardSlicerEngine.detectCardQuads(page.bitmap, type)
-                val frontBmp = PdfCardSlicerEngine.sliceCardFromPdfVector(
-                    page.unlockedFile, 0, page.bitmap.width, page.bitmap.height, frontQuad, dpi
-                )
-                val backBmp = PdfCardSlicerEngine.sliceCardFromPdfVector(
-                    page.unlockedFile, 0, page.bitmap.width, page.bitmap.height, backQuad, dpi
-                )
-                page.bitmap.recycle()
+                val (frontQuad, backQuad) = try {
+                    PdfCardSlicerEngine.detectCardQuads(page.bitmap, type)
+                } catch (e: Exception) {
+                    page.bitmap.recycle()
+                    throw e
+                }
+                val frontBmp: Bitmap?
+                val backBmp: Bitmap?
+                try {
+                    frontBmp = PdfCardSlicerEngine.sliceCardFromPdfVector(
+                        page.unlockedFile, 0, page.bitmap.width, page.bitmap.height, frontQuad, dpi
+                    )
+                    backBmp = PdfCardSlicerEngine.sliceCardFromPdfVector(
+                        page.unlockedFile, 0, page.bitmap.width, page.bitmap.height, backQuad, dpi
+                    )
+                } finally {
+                    page.bitmap.recycle()
+                }
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     showPasswordDialog = false
@@ -190,6 +200,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                         }
                         assignBitmap(frontBmp, SlotTarget.NEW_DOC, secondBack = backBmp, customLabel = lbl)
                     } else {
+                        backBmp?.recycle()
                         EprintNotifier.notifyError("Auto-slice failed")
                     }
                 }
@@ -484,7 +495,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     }
                 }
             } else {
-                val imageBmpCache = remember { mutableMapOf<Bitmap, ImageBitmap>() }
+                val imageBmpCache = remember { java.util.WeakHashMap<Bitmap, ImageBitmap>() }
                 val bmpMap = rows.associate { r ->
                     val fImg = r.front?.let { imageBmpCache.getOrPut(it) { it.asImageBitmap() } }
                     val bImg = r.back?.let { imageBmpCache.getOrPut(it) { it.asImageBitmap() } }

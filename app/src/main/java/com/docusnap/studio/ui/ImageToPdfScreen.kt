@@ -200,15 +200,15 @@ fun ImageToPdfScreen(onBack: () -> Unit) {
             isBusy = true
             busyText = "Loading ${uris.size} photo(s)..."
             scope.launch(Dispatchers.IO) {
-                val loaded = mutableListOf<PdfPhotoItem>()
+                val loaded = mutableListOf<Pair<Uri, Bitmap>>()
                 uris.forEach { uri ->
                     try {
                         val bmp = loadBitmap(ctx, uri, 2400)
-                        loaded.add(PdfPhotoItem(nextId++, uri, bmp))
+                        loaded.add(uri to bmp)
                     } catch (_: Exception) {}
                 }
                 withContext(Dispatchers.Main) {
-                    items.addAll(loaded)
+                    loaded.forEach { (u, b) -> items.add(PdfPhotoItem(nextId++, u, b)) }
                     if (items.isNotEmpty() && activeIdx >= items.size) activeIdx = 0
                     isBusy = false
                     EprintHaptics.confirm(view)
@@ -404,7 +404,11 @@ fun ImageToPdfScreen(onBack: () -> Unit) {
                         boxW = availW * zoom
                         boxH = boxW / pRatio
                     }
-                    val mFrac = if (pageMode == PdfPageMode.FIT_IMAGE) 0f else margin.pt / 595f
+                    val mFrac = when (pageMode) {
+                        PdfPageMode.FIT_IMAGE -> 0f
+                        PdfPageMode.A4_LANDSCAPE -> margin.pt / 841.89f
+                        PdfPageMode.A4_PORTRAIT -> margin.pt / 595.28f
+                    }
                     val padPx = boxW * mFrac
                     withTransform({ translate(size.width / 2f + pan.x, size.height / 2f + pan.y) }) {
                         drawRect(Color.White, topLeft = Offset(-boxW / 2f, -boxH / 2f), size = androidx.compose.ui.geometry.Size(boxW, boxH))

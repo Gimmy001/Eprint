@@ -377,10 +377,11 @@ fun KbResizerScreen(onBack: () -> Unit) {
                     val savedPct = if (originalBytes > res.sizeBytes && originalBytes > 0L) {
                         (((originalBytes - res.sizeBytes) * 100f) / originalBytes).roundToInt()
                     } else 0
+                    val overTarget = res.sizeBytes > targetKb * 1024L
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = Color(0xE60A141A),
-                        border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.8f)),
+                        border = BorderStroke(1.dp, if (overTarget) Color(0xFFF59E0B) else Color(0xFF10B981).copy(alpha = 0.8f)),
                         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
                     ) {
                         Row(
@@ -397,11 +398,13 @@ fun KbResizerScreen(onBack: () -> Unit) {
                             Text("→", color = Color(0xFF2DD4BF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Text(
                                 KbResizerEngine.formatSize(res.sizeBytes),
-                                color = Color(0xFF34D399),
+                                color = if (overTarget) Color(0xFFFBBF24) else Color(0xFF34D399),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
-                            if (savedPct > 0) {
+                            if (overTarget) {
+                                Text("> ${targetKb}KB", color = Color(0xFFF87171), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            } else if (savedPct > 0) {
                                 Text("(-$savedPct%)", color = Color(0xFFFDE68A), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
                         }
@@ -619,8 +622,8 @@ fun KbResizerScreen(onBack: () -> Unit) {
                         }
                         Button(
                             onClick = {
-                                val parsed = kbTxt.toIntOrNull()?.coerceIn(5, 5000) ?: 50
-                                targetKb = parsed
+                                val parsed = kbTxt.toIntOrNull()?.coerceIn(5, 5000)
+                                if (parsed != null) targetKb = parsed
                                 showKbDialog = false
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),

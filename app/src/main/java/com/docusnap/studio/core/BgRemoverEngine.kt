@@ -35,7 +35,9 @@ object BgRemoverEngine {
         } else {
             src
         }
-        return scaled.copy(Bitmap.Config.ARGB_8888, false)
+        val copied = scaled.copy(Bitmap.Config.ARGB_8888, false)
+        if (scaled !== src) scaled.recycle()
+        return copied
     }
 
     fun createWorkingCopy(original: Bitmap): Bitmap =
@@ -571,18 +573,21 @@ object BgRemoverEngine {
         val resolver = ctx.contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Could not create file")
         try {
-            resolver.openOutputStream(uri)!!.use { out ->
+            resolver.openOutputStream(uri)?.use { out ->
                 if (isPng) {
                     working.compress(Bitmap.CompressFormat.PNG, 100, out)
                 } else {
                     val flat = Bitmap.createBitmap(working.width, working.height, Bitmap.Config.ARGB_8888)
-                    val cv = Canvas(flat)
-                    cv.drawColor(bgColorInt!!)
-                    cv.drawBitmap(working, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-                    flat.compress(Bitmap.CompressFormat.JPEG, 96, out)
-                    flat.recycle()
+                    try {
+                        val cv = Canvas(flat)
+                        cv.drawColor(bgColorInt ?: Color.WHITE)
+                        cv.drawBitmap(working, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                        flat.compress(Bitmap.CompressFormat.JPEG, 96, out)
+                    } finally {
+                        flat.recycle()
+                    }
                 }
-            }
+            } ?: error("Could not open stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             return if (isPng) "Saved transparent PNG to Pictures/Eprint" else "Saved HD JPG to Pictures/Eprint"
         } catch (e: Exception) {

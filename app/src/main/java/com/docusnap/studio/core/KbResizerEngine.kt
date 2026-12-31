@@ -194,19 +194,26 @@ object KbResizerEngine {
                 // Shrink by 14% each pass (or stop if tiny / custom size forced)
                 if (max(curW, curH) <= 120) break
                 val shrink = if (hasCustomSize) 0.90f else 0.86f
-                curW = (curW * shrink).roundToInt().coerceAtLeast(48)
-                curH = (curH * shrink).roundToInt().coerceAtLeast(48)
+                val aspect = workingBase.width.toFloat() / workingBase.height.toFloat().coerceAtLeast(1f)
+                val nextLong = (max(curW, curH) * shrink).roundToInt().coerceAtLeast(48)
+                if (curW >= curH) {
+                    curW = nextLong
+                    curH = (curW / aspect).roundToInt().coerceAtLeast(16)
+                } else {
+                    curH = nextLong
+                    curW = (curH * aspect).roundToInt().coerceAtLeast(16)
+                }
             }
         }
 
         val finalBytes = bestBytes ?: encode(workingBase, 75)
-        // Final extreme safety pass if custom tiny target still slightly exceeded
-        val finalOutBytes = if (finalBytes.size > targetBytes && safeTargetKb <= 15) {
+        // Final safety pass if target KB is still slightly exceeded (any target size!)
+        val finalOutBytes = if (finalBytes.size > targetBytes) {
             var lo = 12
             var hi = qualityFloor
             var cand = finalBytes
             var cq = bestQ
-            val tiny = scaleSharpProgressive(workingBase, max(64, curW), max(64, curH))
+            val tiny = scaleSharpProgressive(workingBase, curW.coerceAtLeast(16), curH.coerceAtLeast(16))
             repeat(6) {
                 if (lo > hi) return@repeat
                 val mid = (lo + hi) / 2
@@ -217,9 +224,11 @@ object KbResizerEngine {
                     hi = mid - 1
                 }
             }
-            bestW = tiny.width; bestH = tiny.height; bestQ = cq
+            if (cand.size <= targetBytes || cand.size < finalBytes.size) {
+                bestW = tiny.width; bestH = tiny.height; bestQ = cq
+            }
             if (tiny !== workingBase) tiny.recycle()
-            cand
+            if (cand.size < finalBytes.size) cand else finalBytes
         } else {
             finalBytes
         }

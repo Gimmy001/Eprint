@@ -554,10 +554,12 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
     fun buildFullResCropped(): Bitmap? {
         val src = orientedFullBmp ?: return null
         val transformed = transformPerspectiveHd(src, straightenDeg, verticalDeg, horizontalDeg)
-        val x = (cropL * transformed.width).roundToInt().coerceIn(0, transformed.width - 10)
-        val y = (cropT * transformed.height).roundToInt().coerceIn(0, transformed.height - 10)
-        val w = ((cropR - cropL) * transformed.width).roundToInt().coerceIn(10, transformed.width - x)
-        val h = ((cropB - cropT) * transformed.height).roundToInt().coerceIn(10, transformed.height - y)
+        val maxX = (transformed.width - 1).coerceAtLeast(0)
+        val maxY = (transformed.height - 1).coerceAtLeast(0)
+        val x = (cropL * transformed.width).roundToInt().coerceIn(0, maxX)
+        val y = (cropT * transformed.height).roundToInt().coerceIn(0, maxY)
+        val w = ((cropR - cropL) * transformed.width).roundToInt().coerceIn(1, (transformed.width - x).coerceAtLeast(1))
+        val h = ((cropB - cropT) * transformed.height).roundToInt().coerceIn(1, (transformed.height - y).coerceAtLeast(1))
         val cropped = Bitmap.createBitmap(transformed, x, y, w, h)
         if (transformed !== src && transformed !== cropped) transformed.recycle()
         return cropped
@@ -984,6 +986,7 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                         }
                         ActionIconPill(Icons.Default.RotateRight, "Rotate") {
                             stepRotDeg = (stepRotDeg + 90) % 360
+                            aspect = CropAspectOpt.ORIGINAL
                             rebuildOriented(resetBox = true)
                             EprintHaptics.tick(view)
                         }
@@ -1120,8 +1123,12 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
         val pvBmp = a4PreviewBmp!!
         var pvZoom by remember { mutableFloatStateOf(1f) }
         var pvPan by remember { mutableStateOf(Offset.Zero) }
+        val closeA4Preview = {
+            showA4Preview = false
+            a4PreviewBmp = null
+        }
         Dialog(
-            onDismissRequest = { showA4Preview = false },
+            onDismissRequest = closeA4Preview,
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Column(
@@ -1137,7 +1144,7 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        onClick = { showA4Preview = false },
+                        onClick = closeA4Preview,
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFF142631),
                         border = BorderStroke(1.dp, Color(0xFF254454))
@@ -1152,9 +1159,11 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                     }
                     Surface(
                         onClick = {
-                            a4FullBleed = !a4FullBleed
-                            openA4Preview(fullBleed = a4FullBleed)
-                            EprintHaptics.tick(view)
+                            if (!isBusy) {
+                                a4FullBleed = !a4FullBleed
+                                openA4Preview(fullBleed = a4FullBleed)
+                                EprintHaptics.tick(view)
+                            }
                         },
                         shape = RoundedCornerShape(8.dp),
                         color = if (a4FullBleed) Color(0xFF0F766E) else Color(0xFF152A35),
@@ -1179,7 +1188,12 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                             detectTransformGestures { _, panChange, zoomChange, _ ->
                                 val nz = (pvZoom * zoomChange).coerceIn(1f, 4f)
                                 pvZoom = nz
-                                pvPan = if (nz <= 1.02f) Offset.Zero else pvPan + panChange
+                                val maxPx = ((nz - 1f) * size.width * 0.5f).coerceAtLeast(0f)
+                                val maxPy = ((nz - 1f) * size.height * 0.5f).coerceAtLeast(0f)
+                                pvPan = if (nz <= 1.02f) Offset.Zero else Offset(
+                                    (pvPan.x + panChange.x).coerceIn(-maxPx, maxPx),
+                                    (pvPan.y + panChange.y).coerceIn(-maxPy, maxPy)
+                                )
                             }
                         },
                     contentAlignment = Alignment.Center
@@ -1210,16 +1224,22 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
+                        enabled = !isBusy,
                         onClick = {
+                            isBusy = true
                             scope.launch(Dispatchers.IO) {
                                 try {
                                     val uri = saveCroppedJpg(ctx, pvBmp, "A4_Photo")
                                     withContext(Dispatchers.Main) {
+                                        isBusy = false
                                         EprintHaptics.confirm(view)
                                         EprintNotifier.notifyImageSaved(savedUri = uri, mime = "image/jpeg")
                                     }
                                 } catch (_: Exception) {
-                                    withContext(Dispatchers.Main) { EprintNotifier.notifyError("Save failed") }
+                                    withContext(Dispatchers.Main) {
+                                        isBusy = false
+                                        EprintNotifier.notifyError("Save failed")
+                                    }
                                 }
                             }
                         },
@@ -1230,16 +1250,22 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                         Text("Save JPG", fontWeight = FontWeight.ExtraBold, fontSize = 11.5.sp)
                     }
                     Button(
+                        enabled = !isBusy,
                         onClick = {
+                            isBusy = true
                             scope.launch(Dispatchers.IO) {
                                 try {
                                     val uri = saveA4PdfLossless(ctx, pvBmp)
                                     withContext(Dispatchers.Main) {
+                                        isBusy = false
                                         EprintHaptics.confirm(view)
                                         EprintNotifier.notifyPdfSaved(savedUri = uri)
                                     }
                                 } catch (_: Exception) {
-                                    withContext(Dispatchers.Main) { EprintNotifier.notifyError("PDF save failed") }
+                                    withContext(Dispatchers.Main) {
+                                        isBusy = false
+                                        EprintNotifier.notifyError("PDF save failed")
+                                    }
                                 }
                             }
                         },
@@ -1250,8 +1276,10 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                         Text("Save PDF", fontWeight = FontWeight.ExtraBold, fontSize = 11.5.sp)
                     }
                     Button(
+                        enabled = !isBusy,
                         onClick = {
                             try {
+                                EprintHaptics.confirm(view)
                                 printPdf(ctx, 300) { out -> writeA4PdfLosslessToStream(ctx, out, pvBmp) }
                             } catch (_: Exception) {
                                 EprintNotifier.notifyError("Print unavailable")

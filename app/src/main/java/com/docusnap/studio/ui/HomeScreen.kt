@@ -742,8 +742,12 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
     var hiddenUris by remember {
         mutableStateOf(prefs.getStringSet("hidden_my_files", emptySet())?.toSet() ?: emptySet())
     }
-    var docs by remember(hiddenUris) {
-        mutableStateOf(loadSavedEprintDocs(ctx, hiddenUris))
+    var docs by remember { mutableStateOf<List<SavedDoc>>(emptyList()) }
+    LaunchedEffect(hiddenUris) {
+        val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            loadSavedEprintDocs(ctx, hiddenUris)
+        }
+        docs = loaded
     }
     var showClearDialog by remember { mutableStateOf(false) }
 
@@ -751,7 +755,6 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
         val updated = hiddenUris + uri.toString()
         prefs.edit().putStringSet("hidden_my_files", updated).apply()
         hiddenUris = updated
-        clearAppTempCache(ctx)
         EprintNotifier.notifyInfo("Removed from list")
     }
 
@@ -955,8 +958,8 @@ private fun loadSavedEprintDocs(ctx: Context, hiddenUris: Set<String> = emptySet
             ctx.contentResolver.query(
                 collection,
                 projection,
-                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
-                arrayOf("$folder%"),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+                arrayOf(folder, "$folder/%"),
                 "${MediaStore.MediaColumns.DATE_ADDED} DESC"
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)

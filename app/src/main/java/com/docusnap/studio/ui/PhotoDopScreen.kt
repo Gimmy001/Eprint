@@ -83,7 +83,7 @@ private fun drawAutoFitCenteredText(
     canvas: AndroidCanvas,
     text: String,
     centerX: Float,
-    baselineY: Float,
+    centerY: Float,
     maxWidth: Float,
     baseSize: Float,
     paint: Paint
@@ -92,9 +92,11 @@ private fun drawAutoFitCenteredText(
     paint.textSize = sz
     val measured = paint.measureText(text)
     if (measured > maxWidth && measured > 0f) {
-        sz = (baseSize * (maxWidth / measured)).coerceAtLeast(20f)
+        sz = (baseSize * (maxWidth / measured)).coerceAtLeast(10f)
         paint.textSize = sz
     }
+    val fm = paint.fontMetrics
+    val baselineY = centerY - (fm.ascent + fm.descent) * 0.5f
     canvas.drawText(text, centerX, baselineY, paint)
 }
 
@@ -116,7 +118,7 @@ private fun composePhotoDopBitmap(
     val canvas = AndroidCanvas(bmp)
     canvas.drawColor(theme.bg)
 
-    val cleanName = (if (useUppercase) nameText.uppercase(Locale.getDefault()) else nameText).trim()
+    val cleanName = (if (useUppercase) nameText.uppercase(Locale.US) else nameText).trim()
     val cleanDate = dateText.trim()
     val displayDate = if (cleanDate.isEmpty()) "" else if (showDopPrefix) "DOP: $cleanDate" else cleanDate
     val hasTwoLines = cleanName.isNotEmpty() && displayDate.isNotEmpty()
@@ -184,16 +186,14 @@ private fun composePhotoDopBitmap(
 
         val centerX = outW / 2f
         if (hasTwoLines) {
-            val topLineY = stripTop + stripH * 0.43f
-            val botLineY = stripTop + stripH * 0.83f
-            drawAutoFitCenteredText(canvas, cleanName, centerX, topLineY, maxTextW, nameBaseSize, namePaint)
-            drawAutoFitCenteredText(canvas, displayDate, centerX, botLineY, maxTextW, dateBaseSize, datePaint)
+            val topCenterY = stripTop + stripH * 0.30f
+            val botCenterY = stripTop + stripH * 0.72f
+            drawAutoFitCenteredText(canvas, cleanName, centerX, topCenterY, maxTextW, nameBaseSize, namePaint)
+            drawAutoFitCenteredText(canvas, displayDate, centerX, botCenterY, maxTextW, dateBaseSize, datePaint)
         } else if (cleanName.isNotEmpty()) {
-            val y = stripTop + stripH * 0.66f
-            drawAutoFitCenteredText(canvas, cleanName, centerX, y, maxTextW, nameBaseSize, namePaint)
+            drawAutoFitCenteredText(canvas, cleanName, centerX, stripTop + stripH * 0.50f, maxTextW, nameBaseSize, namePaint)
         } else {
-            val y = stripTop + stripH * 0.66f
-            drawAutoFitCenteredText(canvas, displayDate, centerX, y, maxTextW, dateBaseSize, datePaint)
+            drawAutoFitCenteredText(canvas, displayDate, centerX, stripTop + stripH * 0.50f, maxTextW, dateBaseSize, datePaint)
         }
     }
 
@@ -222,6 +222,7 @@ fun PhotoDopScreen(onBack: () -> Unit) {
     var photoBmp by remember { mutableStateOf<Bitmap?>(null) }
     var nameText by remember { mutableStateOf("YOUR NAME") }
     var useSlashDate by remember { mutableStateOf(false) }
+    var showDate by remember { mutableStateOf(true) }
     var showDopPrefix by remember { mutableStateOf(true) }
     var useUppercase by remember { mutableStateOf(true) }
     var stripBelow by remember { mutableStateOf(true) }
@@ -239,8 +240,8 @@ fun PhotoDopScreen(onBack: () -> Unit) {
     var pan by remember { mutableStateOf(Offset.Zero) }
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
 
-    val dateFormatted = remember(pickedDay, pickedMonth, pickedYear, useSlashDate) {
-        formatDopDate(pickedDay, pickedMonth, pickedYear, useSlashDate)
+    val dateFormatted = remember(pickedDay, pickedMonth, pickedYear, useSlashDate, showDate) {
+        if (showDate) formatDopDate(pickedDay, pickedMonth, pickedYear, useSlashDate) else ""
     }
 
     fun loadPickedUri(uri: Uri) {
@@ -625,29 +626,41 @@ fun PhotoDopScreen(onBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
-                            onClick = { openDatePicker() },
+                            onClick = { showDate = !showDate },
                             shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFF0F766E),
-                            border = BorderStroke(1.dp, Color(0xFF2DD4BF)),
-                            modifier = Modifier.weight(1.35f)
+                            color = if (showDate) Color(0xFF0F766E) else Color(0xFF152A35),
+                            border = BorderStroke(1.dp, if (showDate) Color(0xFF2DD4BF) else Color(0xFF284656))
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Default.CalendarToday, null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(dateFormatted, color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                            }
+                            Text(if (showDate) "Date On" else "No Date", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp))
                         }
-                        Surface(
-                            onClick = { showDopPrefix = !showDopPrefix },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (showDopPrefix) Color(0xFF0284C7) else Color(0xFF152A35),
-                            border = BorderStroke(1.dp, if (showDopPrefix) Color(0xFF7DD3FC) else Color(0xFF284656))
-                        ) {
-                            Text("DOP:", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+                        if (showDate) {
+                            Surface(
+                                onClick = { openDatePicker() },
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFF0F766E),
+                                border = BorderStroke(1.dp, Color(0xFF2DD4BF)),
+                                modifier = Modifier.weight(1.25f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(Icons.Default.CalendarToday, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(dateFormatted, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                                }
+                            }
+                            Surface(
+                                onClick = { showDopPrefix = !showDopPrefix },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (showDopPrefix) Color(0xFF0284C7) else Color(0xFF152A35),
+                                border = BorderStroke(1.dp, if (showDopPrefix) Color(0xFF7DD3FC) else Color(0xFF284656))
+                            ) {
+                                Text("DOP:", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp))
+                            }
+                        } else {
+                            Spacer(Modifier.weight(1f))
                         }
                         Surface(
                             onClick = { useSlashDate = !useSlashDate },

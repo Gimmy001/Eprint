@@ -439,7 +439,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
         val boxW = (boxR - boxL).coerceAtLeast(1f)
         val boxH = (boxB - boxT).coerceAtLeast(1f)
         val minCoverScale = max(boxW / fitW, boxH / fitH)
-        val newScale = max(imgScale, minCoverScale).coerceIn(minCoverScale, 6.5f)
+        val newScale = max(imgScale, minCoverScale).coerceIn(minCoverScale, max(minCoverScale, 6.5f))
         val dw = fitW * newScale
         val dh = fitH * newScale
         val baseL = (cw - dw) * 0.5f
@@ -860,13 +860,18 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                         val lineThickPx = with(density) { 2.8.dp.toPx() }
                         val bracketThickPx = with(density) { 5.dp.toPx() }
 
+                        var lastFittedKey by remember { mutableStateOf("") }
                         LaunchedEffect(cropMode, photoWidthIn, photoHeightIn, lastCanvasSize) {
                             if (lastCanvasSize.width > 0f && lastCanvasSize.height > 0f) {
-                                when (cropMode) {
-                                    CropRatioMode.AUTO_PASSPORT -> fitCropBoxToRatio(1.3f / 1.5f, lastCanvasSize)
-                                    CropRatioMode.RATIO_3X4 -> fitCropBoxToRatio(3f / 4f, lastCanvasSize)
-                                    CropRatioMode.CUSTOM -> fitCropBoxToRatio((photoWidthIn / photoHeightIn).coerceIn(0.3f, 3.5f), lastCanvasSize)
-                                    CropRatioMode.FREE -> Unit
+                                val key = "${cropMode.name}_${photoWidthIn}_${photoHeightIn}"
+                                if (key != lastFittedKey) {
+                                    when (cropMode) {
+                                        CropRatioMode.AUTO_PASSPORT -> fitCropBoxToRatio(1.3f / 1.5f, lastCanvasSize)
+                                        CropRatioMode.RATIO_3X4 -> fitCropBoxToRatio(3f / 4f, lastCanvasSize)
+                                        CropRatioMode.CUSTOM -> fitCropBoxToRatio((photoWidthIn / photoHeightIn).coerceIn(0.3f, 3.5f), lastCanvasSize)
+                                        CropRatioMode.FREE -> Unit
+                                    }
+                                    lastFittedKey = key
                                 }
                                 clampPhotoToCoverBox()
                             }

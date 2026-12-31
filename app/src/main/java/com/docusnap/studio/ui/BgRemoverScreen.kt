@@ -199,6 +199,7 @@ fun BgRemoverScreen(onBack: () -> Unit) {
         val work = workingBitmap ?: return
         val base = work.copy(Bitmap.Config.ARGB_8888, false).apply { setHasAlpha(true) }
         smoothBaseSnapshot = base
+        smoothPreviewBitmap = null
         smoothLevel = 1
         smoothScale = 1f
         smoothPan = Offset.Zero
@@ -208,7 +209,11 @@ fun BgRemoverScreen(onBack: () -> Unit) {
         scope.launch(Dispatchers.Default) {
             val preview = BgRemoverEngine.smoothEdgeNonDestructive(base, 1)
             withContext(Dispatchers.Main) {
-                smoothPreviewBitmap = preview
+                if (smoothBaseSnapshot === base) {
+                    smoothPreviewBitmap = preview
+                } else {
+                    preview.recycle()
+                }
                 isProcessing = false
             }
         }
