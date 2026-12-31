@@ -14,9 +14,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,18 +42,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.docusnap.studio.core.PdfPasswordRequiredException
 import com.docusnap.studio.core.PdfWrongPasswordException
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -64,15 +67,23 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.coroutines.resume
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 private enum class EditFontFamily(val label: String) {
     SANS("Sans"),
@@ -86,7 +97,13 @@ private enum class EditTextAlign(val label: String, val androidAlign: Layout.Ali
     RIGHT("R", Layout.Alignment.ALIGN_OPPOSITE)
 }
 
-private enum class PatchDragHandle { NONE, TL, TR, BR, BL, T, B, L, R, MOVE }
+private enum class PatchDragHandle { NONE, TL, TR, BR, BL, T, B, L, R, MOVE, ROTATE }
+
+private enum class PdfEditTool {
+    NONE, TEXT, COLOR, BG, SIZE, ROTATE, FONT, ALIGN
+}
+
+private enum class ColorTarget { TEXT, BG }
 
 private data class PdfTextPatch(
     val id: Long,
@@ -99,12 +116,68 @@ private data class PdfTextPatch(
     val bgColor: Int = AndroidColor.WHITE,
     val useBgPatch: Boolean = true,
     val textColor: Int = AndroidColor.rgb(15, 23, 42),
-    val fontSizeSp: Float = 13f, // scaled relative to PDF page height
+    val fontSizeSp: Float = 15f, // scaled proportionally to page height (A4 = 842pt ref)
     val fontFamily: EditFontFamily = EditFontFamily.SANS,
     val isBold: Boolean = false,
     val isItalic: Boolean = false,
-    val align: EditTextAlign = EditTextAlign.LEFT
+    val align: EditTextAlign = EditTextAlign.LEFT,
+    val rotationDeg: Float = 0f
 )
+
+private data class DetectedPdfLine(
+    val pageIndex: Int,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val text: String,
+    val fontSizePt: Float
+)
+
+// ==================== CLEAN FONT LOADER (Immune to custom phone UI theme fonts) ====================
+
+private object PdfSafeFonts {
+    private val cache = mutableMapOf<String, Typeface>()
+
+    private fun tryFile(path: String): Typeface? {
+        return try {
+            val f = File(path)
+            if (f.exists() && f.canRead()) Typeface.createFromFile(f) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun get(family: EditFontFamily, isBold: Boolean, isItalic: Boolean): Typeface {
+        val style = when {
+            isBold && isItalic -> Typeface.BOLD_ITALIC
+            isBold -> Typeface.BOLD
+            isItalic -> Typeface.ITALIC
+            else -> Typeface.NORMAL
+        }
+        val key = "${family.name}_$style"
+        cache[key]?.let { return it }
+
+        val base = when (family) {
+            EditFontFamily.SANS -> {
+                val path = if (isBold) "/system/fonts/Roboto-Bold.ttf" else "/system/fonts/Roboto-Regular.ttf"
+                tryFile(path) ?: Typeface.create("sans-serif", style)
+            }
+            EditFontFamily.SERIF -> {
+                val path = if (isBold) "/system/fonts/NotoSerif-Bold.ttf" else "/system/fonts/NotoSerif-Regular.ttf"
+                tryFile(path) ?: Typeface.create("serif", style)
+            }
+            EditFontFamily.MONO -> {
+                tryFile("/system/fonts/DroidSansMono.ttf")
+                    ?: tryFile("/system/fonts/CutiveMono.ttf")
+                    ?: Typeface.create("monospace", style)
+            }
+        }
+        val resolved = Typeface.create(base, style)
+        cache[key] = resolved
+        return resolved
+    }
+}
 
 // ==================== STRONG OFFLINE GOV ID AI GUARD ====================
 
@@ -117,7 +190,6 @@ private fun checkTextForGovId(raw: String): String? {
     if (raw.isBlank()) return null
     val upper = raw.uppercase(Locale.US)
 
-    // 1. Aadhaar clues
     val hasAadhaarWord = upper.contains("UIDAI") ||
         upper.contains("UNIQUE IDENTIFICATION") ||
         upper.contains("AADHAAR") ||
@@ -135,7 +207,6 @@ private fun checkTextForGovId(raw: String): String? {
         return "Aadhaar Card"
     }
 
-    // 2. PAN clues
     val hasPanWord = upper.contains("INCOME TAX DEPARTMENT") ||
         upper.contains("PERMANENT ACCOUNT NUMBER") ||
         upper.contains("E-PAN") ||
@@ -145,7 +216,6 @@ private fun checkTextForGovId(raw: String): String? {
         return "PAN Card"
     }
 
-    // 3. Voter ID / e-EPIC clues
     val hasVoterWord = upper.contains("ELECTION COMMISSION OF INDIA") ||
         upper.contains("E-EPIC") ||
         upper.contains("ELECTOR PHOTO IDENTITY") ||
@@ -155,7 +225,6 @@ private fun checkTextForGovId(raw: String): String? {
         return "Voter ID (EPIC)"
     }
 
-    // 4. Driving Licence / Passport clues
     if (upper.contains("DRIVING LICENCE") || upper.contains("DRIVING LICENSE") ||
         upper.contains("PARIVAHAN") || upper.contains("MINISTRY OF ROAD TRANSPORT") ||
         raw.contains("ड्राइविंग लाइसेंस")
@@ -167,11 +236,10 @@ private fun checkTextForGovId(raw: String): String? {
     ) {
         return "Passport"
     }
-
     return null
 }
 
-private suspend fun scanBitmapOcr(bmp: Bitmap): String = suspendCancellableCoroutine { cont ->
+private suspend fun scanBitmapOcrText(bmp: Bitmap): String = suspendCancellableCoroutine { cont ->
     val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     cont.invokeOnCancellation { recognizer.close() }
     recognizer.process(InputImage.fromBitmap(bmp, 0))
@@ -184,6 +252,43 @@ private suspend fun scanBitmapOcr(bmp: Bitmap): String = suspendCancellableCorou
             if (cont.isActive) cont.resume("")
         }
 }
+
+private suspend fun scanBitmapOcrLines(bmp: Bitmap, pageIndex: Int): List<DetectedPdfLine> =
+    suspendCancellableCoroutine { cont ->
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        cont.invokeOnCancellation { recognizer.close() }
+        val w = bmp.width.toFloat().coerceAtLeast(1f)
+        val h = bmp.height.toFloat().coerceAtLeast(1f)
+        recognizer.process(InputImage.fromBitmap(bmp, 0))
+            .addOnSuccessListener { vision ->
+                recognizer.close()
+                val out = mutableListOf<DetectedPdfLine>()
+                vision.textBlocks.forEach { block ->
+                    block.lines.forEach { line ->
+                        val box = line.boundingBox ?: return@forEach
+                        val txt = line.text.trim()
+                        if (txt.isEmpty()) return@forEach
+                        val lh = (box.height() / h).coerceIn(0.015f, 0.25f)
+                        out.add(
+                            DetectedPdfLine(
+                                pageIndex = pageIndex,
+                                left = ((box.left / w) - 0.004f).coerceIn(0f, 0.96f),
+                                top = ((box.top / h) - 0.003f).coerceIn(0f, 0.97f),
+                                right = ((box.right / w) + 0.006f).coerceIn(0.04f, 1f),
+                                bottom = ((box.bottom / h) + 0.004f).coerceIn(0.02f, 1f),
+                                text = txt,
+                                fontSizePt = (lh * 842f * 0.68f).coerceIn(8f, 36f)
+                            )
+                        )
+                    }
+                }
+                if (cont.isActive) cont.resume(out)
+            }
+            .addOnFailureListener {
+                recognizer.close()
+                if (cont.isActive) cont.resume(emptyList())
+            }
+    }
 
 private suspend fun scanBitmapQrForGovId(bmp: Bitmap): String? = suspendCancellableCoroutine { cont ->
     val scanner = BarcodeScanning.getClient()
@@ -209,15 +314,7 @@ private suspend fun scanBitmapQrForGovId(bmp: Bitmap): String? = suspendCancella
         }
 }
 
-/**
- * Multi-layer Offline Gov ID Guard:
- * 1) PDFBox embedded text scan across ALL pages.
- * 2) ML Kit OCR scan on rendered page bitmap (blocks scanned/image-only IDs).
- * 3) ML Kit QR/Barcode scan (blocks secure Aadhaar/PAN/e-EPIC QR cards).
- * Returns detected ID label (e.g. "Aadhaar Card") or null if safe to edit.
- */
 private suspend fun detectGovIdDocument(pdfFile: File, pageCount: Int): String? {
-    // Layer 1: Fast vector text extraction across ALL pages
     try {
         PDDocument.load(pdfFile).use { doc ->
             val stripper = PDFTextStripper()
@@ -226,14 +323,13 @@ private suspend fun detectGovIdDocument(pdfFile: File, pageCount: Int): String? 
         }
     } catch (_: Exception) {}
 
-    // Layer 2 & 3: OCR + QR scan on up to first 3 pages (catches scanned/image-only PDFs!)
     val scanPages = minOf(pageCount, 3)
     for (p in 0 until scanPages) {
         val bmp = PdfToolHelper.renderPage(pdfFile, p, maxSide = 1400, forPrint = true) ?: continue
         try {
             val qrHit = scanBitmapQrForGovId(bmp)
             if (qrHit != null) return qrHit
-            val ocrText = scanBitmapOcr(bmp)
+            val ocrText = scanBitmapOcrText(bmp)
             checkTextForGovId(ocrText)?.let { return it }
         } finally {
             bmp.recycle()
@@ -242,41 +338,86 @@ private suspend fun detectGovIdDocument(pdfFile: File, pageCount: Int): String? 
     return null
 }
 
-// ==================== AUTO BACKGROUND COLOR SAMPLER ====================
+// ==================== OFFLINE EXISTING PDF LINE DETECTOR ====================
 
-/** Sample median perimeter color right around the patch box so patch blends cleanly onto any row/paper shade. */
+private fun extractVectorPdfLines(pdfFile: File, pageIndex: Int): List<DetectedPdfLine> {
+    val lines = mutableListOf<DetectedPdfLine>()
+    try {
+        PDDocument.load(pdfFile).use { doc ->
+            if (pageIndex !in 0 until doc.numberOfPages) return emptyList()
+            val page = doc.getPage(pageIndex)
+            val pw = page.mediaBox.width.coerceAtLeast(1f)
+            val ph = page.mediaBox.height.coerceAtLeast(1f)
+            val stripper = object : PDFTextStripper() {
+                override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
+                    val clean = text?.trim().orEmpty()
+                    if (clean.isEmpty() || textPositions.isNullOrEmpty()) return
+                    var minX = Float.MAX_VALUE
+                    var minY = Float.MAX_VALUE
+                    var maxX = Float.MIN_VALUE
+                    var maxY = Float.MIN_VALUE
+                    var sizeSum = 0f
+                    var sizeCount = 0
+                    for (tp in textPositions) {
+                        val x = tp.xDirAdj
+                        val y = tp.yDirAdj
+                        val w = tp.widthDirAdj
+                        val h = tp.heightDir.coerceAtLeast(tp.fontSizeInPt * 0.7f)
+                        if (x < minX) minX = x
+                        if (x + w > maxX) maxX = x + w
+                        if (y - h < minY) minY = y - h
+                        if (y + h * 0.28f > maxY) maxY = y + h * 0.28f
+                        if (tp.fontSizeInPt > 1f) {
+                            sizeSum += tp.fontSizeInPt
+                            sizeCount++
+                        }
+                    }
+                    if (minX < maxX && minY < maxY) {
+                        val l = (minX / pw - 0.004f).coerceIn(0f, 0.96f)
+                        val t = (minY / ph - 0.003f).coerceIn(0f, 0.97f)
+                        val r = (maxX / pw + 0.008f).coerceIn(l + 0.03f, 1f)
+                        val b = (maxY / ph + 0.004f).coerceIn(t + 0.016f, 1f)
+                        val avgPt = if (sizeCount > 0) sizeSum / sizeCount else 13f
+                        lines.add(DetectedPdfLine(pageIndex, l, t, r, b, clean, avgPt.coerceIn(7f, 40f)))
+                    }
+                }
+            }
+            stripper.sortByPosition = true
+            stripper.startPage = pageIndex + 1
+            stripper.endPage = pageIndex + 1
+            stripper.getText(doc)
+        }
+    } catch (_: Exception) {}
+    return lines
+}
+
+// ==================== COLOR MATH & AUTO-CONTRAST HELPERS ====================
+
 private fun sampleSurroundingBgColor(bmp: Bitmap, l: Float, t: Float, r: Float, b: Float): Int {
     val w = bmp.width
     val h = bmp.height
     if (w < 8 || h < 8) return AndroidColor.WHITE
-
     val x0 = (l * w).roundToInt().coerceIn(0, w - 1)
     val y0 = (t * h).roundToInt().coerceIn(0, h - 1)
     val x1 = (r * w).roundToInt().coerceIn(0, w - 1)
     val y1 = (b * h).roundToInt().coerceIn(0, h - 1)
     val pad = 4
-
     val rs = mutableListOf<Int>()
     val gs = mutableListOf<Int>()
     val bs = mutableListOf<Int>()
     fun grab(px: Int, py: Int) {
-        val sx = px.coerceIn(0, w - 1)
-        val sy = py.coerceIn(0, h - 1)
-        val c = bmp.getPixel(sx, sy)
+        val c = bmp.getPixel(px.coerceIn(0, w - 1), py.coerceIn(0, h - 1))
         rs.add((c shr 16) and 0xFF)
         gs.add((c shr 8) and 0xFF)
         bs.add(c and 0xFF)
     }
-
-    val stepsX = 8
-    val stepsY = 6
-    for (i in 0..stepsX) {
-        val px = x0 + ((x1 - x0) * i / stepsX)
+    for (i in 0..8) {
+        val px = x0 + ((x1 - x0) * i / 8)
         grab(px, y0 - pad)
         grab(px, y1 + pad)
     }
-    for (i in 0..stepsY) {
-        val py = y0 + ((y1 - y0) * i / stepsY)
+    for (i in 0..6) {
+        val py = y0 + ((y1 - y0) * i / 6)
         grab(x0 - pad, py)
         grab(x1 + pad, py)
     }
@@ -286,8 +427,87 @@ private fun sampleSurroundingBgColor(bmp: Bitmap, l: Float, t: Float, r: Float, 
     return AndroidColor.rgb(rs[mid], gs[mid], bs[mid])
 }
 
-/** Render crisp high-DPI patch + Hindi/English/Math text bitmap using Android Noto/System font. */
-private fun renderPatchOverlayBitmap(patch: PdfTextPatch, targetW: Int, targetH: Int): Bitmap {
+private fun sampleRegionMedianColor(bmp: Bitmap, l: Float, t: Float, r: Float, b: Float): Int {
+    val w = bmp.width; val h = bmp.height
+    if (w < 8 || h < 8) return AndroidColor.WHITE
+    val x0 = (l * w).roundToInt().coerceIn(0, w - 1)
+    val y0 = (t * h).roundToInt().coerceIn(0, h - 1)
+    val x1 = (r * w).roundToInt().coerceIn(0, w - 1)
+    val y1 = (b * h).roundToInt().coerceIn(0, h - 1)
+    val rs = mutableListOf<Int>(); val gs = mutableListOf<Int>(); val bs = mutableListOf<Int>()
+    for (ix in 0..4) {
+        for (iy in 0..4) {
+            val px = (x0 + ((x1 - x0) * ix / 4)).coerceIn(0, w - 1)
+            val py = (y0 + ((y1 - y0) * iy / 4)).coerceIn(0, h - 1)
+            val c = bmp.getPixel(px, py)
+            rs.add((c shr 16) and 0xFF)
+            gs.add((c shr 8) and 0xFF)
+            bs.add(c and 0xFF)
+        }
+    }
+    if (rs.isEmpty()) return AndroidColor.WHITE
+    rs.sort(); gs.sort(); bs.sort()
+    val m = rs.size / 2
+    return AndroidColor.rgb(rs[m], gs[m], bs[m])
+}
+
+/**
+ * Picks border + handle colors that ALWAYS contrast strongly against the patch/page background.
+ * Light pages -> dark teal border + deep crimson handles (or blue if page is reddish).
+ * Dark pages -> bright yellow border + bright cyan handles.
+ */
+private fun computeContrastColors(bgArgb: Int): Pair<Color, Color> {
+    val r = ((bgArgb shr 16) and 0xFF) / 255f
+    val g = ((bgArgb shr 8) and 0xFF) / 255f
+    val b = (bgArgb and 0xFF) / 255f
+    val lum = 0.299f * r + 0.587f * g + 0.114f * b
+    val hsv = FloatArray(3)
+    AndroidColor.colorToHSV(bgArgb, hsv)
+    val hue = hsv[0]
+    val sat = hsv[1]
+    return if (lum > 0.55f) {
+        val isTealish = sat > 0.2f && hue in 145f..215f
+        val isReddish = sat > 0.2f && (hue < 30f || hue > 325f)
+        when {
+            isTealish -> Color(0xFFB91C1C) to Color(0xFF7F1D1D)
+            isReddish -> Color(0xFF0F766E) to Color(0xFF1E3A8A)
+            else -> Color(0xFF0F766E) to Color(0xFFB91C1C)
+        }
+    } else {
+        Color(0xFFFDE047) to Color(0xFF2DD4BF)
+    }
+}
+
+private fun toHexString(argb: Int): String = String.format(Locale.US, "#%06X", argb and 0xFFFFFF)
+
+private fun parseHexColor(input: String): Int? {
+    val clean = input.trim().removePrefix("#")
+    if (clean.length != 6) return null
+    return try {
+        val rgb = clean.toLong(16).toInt()
+        (0xFF shl 24) or (rgb and 0xFFFFFF)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun applyTextCase(src: String, mode: Int): String = when (mode % 4) {
+    1 -> src.uppercase(Locale.getDefault())
+    2 -> src.lowercase(Locale.getDefault())
+    3 -> src.split(" ").joinToString(" ") { w ->
+        if (w.isEmpty()) w else w.replaceFirstChar { it.uppercase(Locale.getDefault()) }
+    }
+    else -> src
+}
+
+// ==================== HIGH-DPI OVERLAY RENDERER (Proportional to Page Height) ====================
+
+private fun renderPatchOverlayBitmap(
+    patch: PdfTextPatch,
+    targetW: Int,
+    targetH: Int,
+    pageHeightPx: Float
+): Bitmap {
     val w = targetW.coerceAtLeast(32)
     val h = targetH.coerceAtLeast(24)
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -296,29 +516,19 @@ private fun renderPatchOverlayBitmap(patch: PdfTextPatch, targetW: Int, targetH:
         cv.drawColor(patch.bgColor)
     }
     if (patch.text.isNotEmpty()) {
-        val baseFamily = when (patch.fontFamily) {
-            EditFontFamily.SANS -> Typeface.SANS_SERIF
-            EditFontFamily.SERIF -> Typeface.SERIF
-            EditFontFamily.MONO -> Typeface.MONOSPACE
-        }
-        val style = when {
-            patch.isBold && patch.isItalic -> Typeface.BOLD_ITALIC
-            patch.isBold -> Typeface.BOLD
-            patch.isItalic -> Typeface.ITALIC
-            else -> Typeface.NORMAL
-        }
-        val padX = (w * 0.04f).coerceIn(4f, 20f)
-        val padY = (h * 0.06f).coerceIn(2f, 14f)
+        val padX = (w * 0.04f).coerceIn(3f, 24f)
+        val padY = (h * 0.05f).coerceIn(2f, 16f)
         val usableW = (w - padX * 2f).roundToInt().coerceAtLeast(16)
+        // Proportional text size relative to PDF page height (842pt = A4 standard)
+        val proportionalPx = (patch.fontSizeSp / 842f) * pageHeightPx.coerceAtLeast(200f)
         val tp = TextPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.SUBPIXEL_TEXT_FLAG).apply {
             color = patch.textColor
-            typeface = Typeface.create(baseFamily, style)
-            // Scale relative to 300 DPI A4 (~3508px tall)
-            textSize = (patch.fontSizeSp * 3.8f).coerceIn(14f, h.toFloat() * 0.92f)
+            typeface = PdfSafeFonts.get(patch.fontFamily, patch.isBold, patch.isItalic)
+            textSize = proportionalPx.coerceIn(8f, (h * 0.92f).coerceAtLeast(10f))
         }
         val layout = StaticLayout.Builder.obtain(patch.text, 0, patch.text.length, tp, usableW)
             .setAlignment(patch.align.androidAlign)
-            .setLineSpacing(0f, 1.08f)
+            .setLineSpacing(0f, 1.06f)
             .setIncludePad(false)
             .build()
         val drawY = ((h - layout.height) * 0.5f).coerceAtLeast(padY)
@@ -329,6 +539,14 @@ private fun renderPatchOverlayBitmap(patch: PdfTextPatch, targetW: Int, targetH:
     }
     return bmp
 }
+
+private fun rotatePoint(px: Float, py: Float, cx: Float, cy: Float, angleRad: Float): Offset {
+    val dx = px - cx; val dy = py - cy
+    val c = cos(angleRad); val s = sin(angleRad)
+    return Offset(cx + dx * c - dy * s, cy + dx * s + dy * c)
+}
+
+// ==================== MAIN COMPOSABLE ====================
 
 @Composable
 fun PdfEditScreen(onBack: () -> Unit) {
@@ -342,28 +560,48 @@ fun PdfEditScreen(onBack: () -> Unit) {
     var pageIdx by remember { mutableIntStateOf(0) }
     var pageBmp by remember { mutableStateOf<Bitmap?>(null) }
 
-    // Patches across all pages
     val patches = remember { mutableStateListOf<PdfTextPatch>() }
     val undoStack = remember { mutableStateListOf<List<PdfTextPatch>>() }
     var selectedId by remember { mutableStateOf<Long?>(null) }
     var nextPatchId by remember { mutableLongStateOf(1L) }
 
-    // Dialogs
+    // Cached detected lines per page (for Canva-like tap-to-edit existing text!)
+    val detectedLinesMap = remember { mutableStateMapOf<Int, List<DetectedPdfLine>>() }
+
+    // Cached overlay bitmaps to avoid per-frame alloc/recycle in Canvas
+    val overlayCache = remember { mutableMapOf<String, Bitmap>() }
+    DisposableEffect(Unit) {
+        onDispose {
+            overlayCache.values.forEach { if (!it.isRecycled) it.recycle() }
+            overlayCache.clear()
+        }
+    }
+
+    // Active UI controls
+    var activeTool by remember { mutableStateOf(PdfEditTool.NONE) }
+    var showPlusMenu by remember { mutableStateOf(false) }
+    var showTextEditor by remember { mutableStateOf(false) }
+    var showColorWheelFor by remember { mutableStateOf<ColorTarget?>(null) }
+    var colorRevertSnapshot by remember { mutableStateOf<Int?>(null) }
+    var eyedropperTarget by remember { mutableStateOf<ColorTarget?>(null) }
+
+    // Security & PDF dialogs
     var lockedTempFile by remember { mutableStateOf<File?>(null) }
     var showUnlockDialog by remember { mutableStateOf(false) }
     var unlockError by remember { mutableStateOf<String?>(null) }
     var blockedGovIdReason by remember { mutableStateOf<String?>(null) }
-    var showTextEditor by remember { mutableStateOf(false) }
 
-    var drawerExpanded by remember { mutableStateOf(true) }
     var isBusy by remember { mutableStateOf(false) }
     var busyLabel by remember { mutableStateOf("") }
 
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
 
+    val selectedPatch = patches.firstOrNull { it.id == selectedId }
+    val pagePatches = patches.filter { it.pageIndex == pageIdx }
+
     fun pushUndo() {
-        if (undoStack.size >= 25) undoStack.removeAt(0)
+        if (undoStack.size >= 30) undoStack.removeAt(0)
         undoStack.add(patches.toList())
     }
 
@@ -373,23 +611,41 @@ fun PdfEditScreen(onBack: () -> Unit) {
         if (idx >= 0) patches[idx] = transform(patches[idx])
     }
 
-    fun addNewPatch(withText: Boolean) {
+    fun addNewBox(initialText: String, openEditor: Boolean, useBg: Boolean = true) {
         val bmp = pageBmp ?: return
         pushUndo()
-        val l = 0.16f; val t = 0.36f; val r = 0.72f; val b = 0.44f
+        val offsetStep = ((patches.count { it.pageIndex == pageIdx } % 4) * 0.04f)
+        val l = (0.14f + offsetStep).coerceAtMost(0.45f)
+        val t = (0.34f + offsetStep).coerceAtMost(0.75f)
+        val r = (l + 0.56f).coerceAtMost(0.95f)
+        val b = (t + 0.068f).coerceAtMost(0.95f)
         val detectedBg = sampleSurroundingBgColor(bmp, l, t, r, b)
         val newP = PdfTextPatch(
             id = nextPatchId++,
             pageIndex = pageIdx,
             left = l, top = t, right = r, bottom = b,
-            text = if (withText) "" else "",
+            text = initialText,
             bgColor = detectedBg,
-            useBgPatch = true
+            useBgPatch = useBg
         )
         patches.add(newP)
         selectedId = newP.id
         EprintHaptics.tick(view)
-        if (withText) showTextEditor = true
+        if (openEditor) {
+            activeTool = PdfEditTool.TEXT
+            showTextEditor = true
+        }
+    }
+
+    fun detectLinesForPage(file: File, idx: Int, bmp: Bitmap) {
+        if (detectedLinesMap.containsKey(idx)) return
+        scope.launch(Dispatchers.IO) {
+            val vec = extractVectorPdfLines(file, idx)
+            val result = if (vec.size >= 2) vec else scanBitmapOcrLines(bmp, idx)
+            withContext(Dispatchers.Main) {
+                detectedLinesMap[idx] = result
+            }
+        }
     }
 
     fun loadPage(file: File, idx: Int) {
@@ -402,7 +658,12 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     pageBmp = bmp
                     pageIdx = idx
                     selectedId = null
+                    activeTool = PdfEditTool.NONE
+                    eyedropperTarget = null
                     zoom = 1f; pan = Offset.Zero
+                    overlayCache.values.forEach { if (!it.isRecycled) it.recycle() }
+                    overlayCache.clear()
+                    detectLinesForPage(file, idx, bmp)
                 }
                 isBusy = false
             }
@@ -417,7 +678,6 @@ fun PdfEditScreen(onBack: () -> Unit) {
                 val (unlocked, count) = PdfToolHelper.openOrUnlock(ctx, file, password)
                 PDFBoxResourceLoader.init(ctx.applicationContext)
 
-                // CRITICAL: Offline Gov ID Guard runs BEFORE editor opens!
                 val govHit = detectGovIdDocument(unlocked, count)
                 if (govHit != null) {
                     try { unlocked.delete() } catch (_: Exception) {}
@@ -440,11 +700,17 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     pageBmp = bmp
                     patches.clear()
                     undoStack.clear()
+                    detectedLinesMap.clear()
+                    overlayCache.values.forEach { if (!it.isRecycled) it.recycle() }
+                    overlayCache.clear()
                     selectedId = null
+                    activeTool = PdfEditTool.NONE
+                    eyedropperTarget = null
                     zoom = 1f; pan = Offset.Zero
                     showUnlockDialog = false; unlockError = null; lockedTempFile = null
                     isBusy = false
                     EprintHaptics.confirm(view)
+                    if (bmp != null) detectLinesForPage(unlocked, 0, bmp)
                 }
             } catch (_: PdfPasswordRequiredException) {
                 withContext(Dispatchers.Main) {
@@ -492,18 +758,31 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     val xPt = pw * p.left
                     val wPt = pw * (p.right - p.left)
                     val hPt = ph * (p.bottom - p.top)
-                    val yPt = ph * (1f - p.bottom) // PDF Y-axis starts from bottom!
-                    // Render overlay bitmap at crisp 300 DPI equivalent (pw pt * 300 / 72)
+                    val yPt = ph * (1f - p.bottom)
                     val scalePx = 300f / 72f
                     val ovBmp = renderPatchOverlayBitmap(
                         p,
                         (wPt * scalePx).roundToInt().coerceIn(32, 2480),
-                        (hPt * scalePx).roundToInt().coerceIn(24, 2480)
+                        (hPt * scalePx).roundToInt().coerceIn(24, 2480),
+                        ph * scalePx
                     )
                     try {
                         val pdImg = LosslessFactory.createFromImage(doc, ovBmp)
                         PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-                            cs.drawImage(pdImg, xPt, yPt, wPt, hPt)
+                            if (p.rotationDeg != 0f) {
+                                val cx = xPt + wPt * 0.5f
+                                val cy = yPt + hPt * 0.5f
+                                val rad = (-p.rotationDeg * PI / 180.0).toFloat()
+                                val m = com.tom_roush.pdfbox.util.Matrix.getTranslateInstance(cx, cy)
+                                m.concatenate(com.tom_roush.pdfbox.util.Matrix.getRotateInstance(rad.toDouble(), 0f, 0f))
+                                m.concatenate(com.tom_roush.pdfbox.util.Matrix.getTranslateInstance(-cx, -cy))
+                                cs.saveGraphicsState()
+                                cs.transform(m)
+                                cs.drawImage(pdImg, xPt, yPt, wPt, hPt)
+                                cs.restoreGraphicsState()
+                            } else {
+                                cs.drawImage(pdImg, xPt, yPt, wPt, hPt)
+                            }
                         }
                     } finally {
                         ovBmp.recycle()
@@ -554,9 +833,6 @@ fun PdfEditScreen(onBack: () -> Unit) {
 
     BackHandler(onBack = onBack)
 
-    val pagePatches = patches.filter { it.pageIndex == pageIdx }
-    val selectedPatch = patches.firstOrNull { it.id == selectedId }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -564,54 +840,149 @@ fun PdfEditScreen(onBack: () -> Unit) {
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        PdfToolTopBar(
-            title = "Edit PDF (Text & Patch)",
-            subtitle = if (readyFile != null) {
-                "Page ${pageIdx + 1}/$pageCount • ${pagePatches.size} edit(s) • Offline Hindi/EN/Math"
-            } else EprintLang.t("Offline patch & text editor • Gov IDs blocked", "ऑफ़लाइन पैच व टेक्स्ट एडिटर • सरकारी ID ब्लॉक"),
-            onBack = onBack,
-            trailing = {
-                if (readyFile != null) {
-                    if (pageCount > 1) {
-                        IconButton(onClick = { if (!isBusy && pageIdx > 0) loadPage(readyFile!!, pageIdx - 1) }, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Default.ChevronLeft, null, tint = Color.White)
-                        }
-                        Text("${pageIdx + 1}/$pageCount", color = Color(0xFF2DD4BF), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = { if (!isBusy && pageIdx < pageCount - 1) loadPage(readyFile!!, pageIdx + 1) }, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+        // ==================== TOP BAR WITH TEAL `+` DROPDOWN ====================
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Surface(
+                onClick = onBack,
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF142631),
+                border = BorderStroke(1.dp, Color(0xFF254454))
+            ) {
+                Box(Modifier.padding(8.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            if (readyFile != null) {
+                Box {
+                    Surface(
+                        onClick = { showPlusMenu = true; EprintHaptics.tick(view) },
+                        shape = CircleShape,
+                        color = Color(0xFF0D9488),
+                        border = BorderStroke(1.2.dp, Color(0xFF2DD4BF)),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Add, "Add", tint = Color.White, modifier = Modifier.size(20.dp))
                         }
                     }
-                    if (undoStack.isNotEmpty()) {
-                        IconButton(
+                    DropdownMenu(
+                        expanded = showPlusMenu,
+                        onDismissRequest = { showPlusMenu = false },
+                        containerColor = Color(0xFF13242E)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Add Text", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+                            leadingIcon = { Icon(Icons.Default.TextFields, null, tint = Color(0xFF2DD4BF), modifier = Modifier.size(18.dp)) },
                             onClick = {
-                                val prev = undoStack.removeAt(undoStack.lastIndex)
-                                patches.clear(); patches.addAll(prev)
-                                selectedId = null
-                                EprintHaptics.tick(view)
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(Icons.Default.Undo, "Undo", tint = Color(0xFF2DD4BF), modifier = Modifier.size(18.dp))
-                        }
+                                showPlusMenu = false
+                                addNewBox(initialText = "", openEditor = true, useBg = false)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add BG Patch", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+                            leadingIcon = { Icon(Icons.Default.FormatColorFill, null, tint = Color(0xFF2DD4BF), modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                showPlusMenu = false
+                                addNewBox(initialText = "", openEditor = false, useBg = true)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Today's Date", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+                            leadingIcon = { Icon(Icons.Default.CalendarToday, null, tint = Color(0xFF2DD4BF), modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                showPlusMenu = false
+                                val today = SimpleDateFormat("dd/MM/yyyy", Locale.US).format(Date())
+                                addNewBox(initialText = today, openEditor = false, useBg = true)
+                                EprintNotifier.notifyInfo("Date added: $today")
+                            }
+                        )
                     }
                 }
             }
-        )
 
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Edit PDF",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    if (readyFile != null) "Pg ${pageIdx + 1}/$pageCount • ${pagePatches.size} edit(s)"
+                    else EprintLang.t("Offline • Gov IDs blocked", "ऑफ़लाइन • सरकारी ID ब्लॉक"),
+                    color = Color(0xFF2DD4BF),
+                    fontSize = 9.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (readyFile != null) {
+                if (pageCount > 1) {
+                    IconButton(onClick = { if (!isBusy && pageIdx > 0) loadPage(readyFile!!, pageIdx - 1) }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Default.ChevronLeft, null, tint = Color.White)
+                    }
+                    Text("${pageIdx + 1}/$pageCount", color = Color(0xFF2DD4BF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = { if (!isBusy && pageIdx < pageCount - 1) loadPage(readyFile!!, pageIdx + 1) }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+                    }
+                }
+                if (zoom > 1.05f) {
+                    Surface(
+                        onClick = { zoom = 1f; pan = Offset.Zero; EprintHaptics.tick(view) },
+                        shape = RoundedCornerShape(7.dp),
+                        color = Color(0xFF152A35),
+                        border = BorderStroke(1.dp, Color(0xFF2DD4BF))
+                    ) {
+                        Text("Fit", color = Color(0xFF2DD4BF), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
+                    }
+                }
+                if (undoStack.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            val prev = undoStack.removeAt(undoStack.lastIndex)
+                            patches.clear(); patches.addAll(prev)
+                            selectedId = null
+                            activeTool = PdfEditTool.NONE
+                            EprintHaptics.tick(view)
+                        },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(Icons.Default.Undo, "Undo", tint = Color(0xFF2DD4BF), modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+
+        // ==================== CANVAS AREA ====================
         Box(
-            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().background(Color(0xFF0E1B22)),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+                .background(Color(0xFF0E1B22)),
             contentAlignment = Alignment.Center
         ) {
             val bmp = pageBmp
             if (readyFile == null || bmp == null) {
-                // Empty Picker with STRONG visible Hindi + English Policy Warning!
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(24.dp)
                 ) {
                     Box(
-                        modifier = Modifier.size(76.dp).background(Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFF97316))), CircleShape),
+                        modifier = Modifier
+                            .size(76.dp)
+                            .background(Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFF97316))), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Default.EditNote, null, tint = Color.White, modifier = Modifier.size(38.dp))
@@ -623,7 +994,6 @@ fun PdfEditScreen(onBack: () -> Unit) {
                         fontWeight = FontWeight.ExtraBold,
                         textAlign = TextAlign.Center
                     )
-                    // Clear Usage Policy Card right ABOVE the Add button!
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = Color(0xFF13242E),
@@ -682,10 +1052,23 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                 val imgL = (vw - dw) * 0.5f + pan.x
                                 val imgT = (vh - dh) * 0.5f + pan.y
 
+                                // Eyedropper mode: single tap picks exact pixel color from PDF!
+                                val eyeTarget = eyedropperTarget
+                                if (eyeTarget != null) {
+                                    val px = (((down.position.x - imgL) / dw) * bmp.width).roundToInt().coerceIn(0, bmp.width - 1)
+                                    val py = (((down.position.y - imgT) / dh) * bmp.height).roundToInt().coerceIn(0, bmp.height - 1)
+                                    val picked = bmp.getPixel(px, py)
+                                    if (eyeTarget == ColorTarget.TEXT) updateSelected { it.copy(textColor = picked) }
+                                    else updateSelected { it.copy(bgColor = picked, useBgPatch = true) }
+                                    eyedropperTarget = null
+                                    EprintHaptics.confirm(view)
+                                    EprintNotifier.notifyInfo("Color picked: ${toHexString(picked)}")
+                                    return@awaitEachGesture
+                                }
+
                                 fun sx(nx: Float) = imgL + nx * dw
                                 fun sy(ny: Float) = imgT + ny * dh
 
-                                // Hit-test selected patch corners/edges first, then any patch body
                                 var hitPatchId: Long? = null
                                 var hitHandle = PatchDragHandle.NONE
                                 val curSel = patches.firstOrNull { it.id == selectedId && it.pageIndex == pageIdx }
@@ -693,41 +1076,52 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                     val cl = sx(curSel.left); val ct = sy(curSel.top)
                                     val cr = sx(curSel.right); val cb = sy(curSel.bottom)
                                     val mx = (cl + cr) * 0.5f; val my = (ct + cb) * 0.5f
+                                    val rad = (curSel.rotationDeg * PI / 180.0).toFloat()
+                                    val rotPos = rotatePoint(mx, cb + 40f, mx, my, rad)
                                     val corners = listOf(
-                                        PatchDragHandle.TL to Offset(cl, ct),
-                                        PatchDragHandle.TR to Offset(cr, ct),
-                                        PatchDragHandle.BR to Offset(cr, cb),
-                                        PatchDragHandle.BL to Offset(cl, cb)
+                                        PatchDragHandle.TL to rotatePoint(cl, ct, mx, my, rad),
+                                        PatchDragHandle.TR to rotatePoint(cr, ct, mx, my, rad),
+                                        PatchDragHandle.BR to rotatePoint(cr, cb, mx, my, rad),
+                                        PatchDragHandle.BL to rotatePoint(cl, cb, mx, my, rad)
                                     )
                                     val edges = listOf(
-                                        PatchDragHandle.T to Offset(mx, ct),
-                                        PatchDragHandle.B to Offset(mx, cb),
-                                        PatchDragHandle.L to Offset(cl, my),
-                                        PatchDragHandle.R to Offset(cr, my)
+                                        PatchDragHandle.T to rotatePoint(mx, ct, mx, my, rad),
+                                        PatchDragHandle.B to rotatePoint(mx, cb, mx, my, rad),
+                                        PatchDragHandle.L to rotatePoint(cl, my, mx, my, rad),
+                                        PatchDragHandle.R to rotatePoint(cr, my, mx, my, rad)
                                     )
                                     val nc = corners.minByOrNull { (it.second - down.position).getDistance() }
                                     val ne = edges.minByOrNull { (it.second - down.position).getDistance() }
+                                    val localPt = rotatePoint(down.position.x, down.position.y, mx, my, -rad)
                                     when {
-                                        nc != null && (nc.second - down.position).getDistance() < 60f -> { hitPatchId = curSel.id; hitHandle = nc.first }
-                                        ne != null && (ne.second - down.position).getDistance() < 52f -> { hitPatchId = curSel.id; hitHandle = ne.first }
-                                        down.position.x in cl..cr && down.position.y in ct..cb -> { hitPatchId = curSel.id; hitHandle = PatchDragHandle.MOVE }
+                                        (rotPos - down.position).getDistance() < 46f -> { hitPatchId = curSel.id; hitHandle = PatchDragHandle.ROTATE }
+                                        nc != null && (nc.second - down.position).getDistance() < 56f -> { hitPatchId = curSel.id; hitHandle = nc.first }
+                                        ne != null && (ne.second - down.position).getDistance() < 48f -> { hitPatchId = curSel.id; hitHandle = ne.first }
+                                        localPt.x in cl..cr && localPt.y in ct..cb -> { hitPatchId = curSel.id; hitHandle = PatchDragHandle.MOVE }
                                     }
                                 }
                                 if (hitPatchId == null) {
                                     val other = patches.lastOrNull { p ->
-                                        p.pageIndex == pageIdx &&
-                                            down.position.x in sx(p.left)..sx(p.right) &&
-                                            down.position.y in sy(p.top)..sy(p.bottom)
+                                        if (p.pageIndex != pageIdx) return@lastOrNull false
+                                        val cl = sx(p.left); val ct = sy(p.top)
+                                        val cr = sx(p.right); val cb = sy(p.bottom)
+                                        val mx = (cl + cr) * 0.5f; val my = (ct + cb) * 0.5f
+                                        val rad = (p.rotationDeg * PI / 180.0).toFloat()
+                                        val lp = rotatePoint(down.position.x, down.position.y, mx, my, -rad)
+                                        lp.x in cl..cr && lp.y in ct..cb
                                     }
                                     if (other != null) {
                                         selectedId = other.id
                                         hitPatchId = other.id
                                         hitHandle = PatchDragHandle.MOVE
+                                        EprintHaptics.tick(view)
                                     }
                                 }
 
                                 var didPinch = false
+                                var didDrag = false
                                 var pushed = false
+                                var lastPos = down.position
                                 do {
                                     val ev = awaitPointerEvent()
                                     if (ev.changes.count { it.pressed } >= 2) {
@@ -744,6 +1138,9 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                         ev.changes.forEach { it.consume() }
                                     } else if (!didPinch && hitPatchId != null && hitHandle != PatchDragHandle.NONE) {
                                         val ch = ev.changes.firstOrNull { it.pressed } ?: break
+                                        lastPos = ch.position
+                                        val moveDist = (ch.position - down.position).getDistance()
+                                        if (moveDist > 6f) didDrag = true
                                         val dx = (ch.position.x - ch.previousPosition.x) / dw.coerceAtLeast(1f)
                                         val dy = (ch.position.y - ch.previousPosition.y) / dh.coerceAtLeast(1f)
                                         if (!pushed && (dx != 0f || dy != 0f)) {
@@ -753,8 +1150,16 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                         val idx = patches.indexOfFirst { it.id == hitPatchId }
                                         if (idx >= 0) {
                                             val p = patches[idx]
-                                            val minW = 0.04f; val minH = 0.018f
+                                            val minW = 0.04f; val minH = 0.016f
                                             patches[idx] = when (hitHandle) {
+                                                PatchDragHandle.ROTATE -> {
+                                                    val mx = sx((p.left + p.right) * 0.5f)
+                                                    val my = sy((p.top + p.bottom) * 0.5f)
+                                                    val deg = (atan2(ch.position.y - my, ch.position.x - mx) * 180.0 / PI).toFloat() - 90f
+                                                    val norm = ((deg + 540f) % 360f) - 180f
+                                                    val snapped = if (kotlin.math.abs(norm) < 4f) 0f else norm
+                                                    p.copy(rotationDeg = snapped)
+                                                }
                                                 PatchDragHandle.TL -> p.copy(left = (p.left + dx).coerceIn(0f, p.right - minW), top = (p.top + dy).coerceIn(0f, p.bottom - minH))
                                                 PatchDragHandle.TR -> p.copy(right = (p.right + dx).coerceIn(p.left + minW, 1f), top = (p.top + dy).coerceIn(0f, p.bottom - minH))
                                                 PatchDragHandle.BR -> p.copy(right = (p.right + dx).coerceIn(p.left + minW, 1f), bottom = (p.bottom + dy).coerceIn(p.top + minH, 1f))
@@ -774,17 +1179,62 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                             }
                                         }
                                         ch.consume()
-                                    } else if (!didPinch && zoom > 1.02f) {
+                                    } else if (!didPinch) {
                                         val ch = ev.changes.firstOrNull { it.pressed } ?: break
-                                        val maxPx = ((zoom - 1f) * vw * 0.55f).coerceAtLeast(0f)
-                                        val maxPy = ((zoom - 1f) * vh * 0.55f).coerceAtLeast(0f)
-                                        pan = Offset(
-                                            (pan.x + (ch.position.x - ch.previousPosition.x)).coerceIn(-maxPx, maxPx),
-                                            (pan.y + (ch.position.y - ch.previousPosition.y)).coerceIn(-maxPy, maxPy)
-                                        )
-                                        ch.consume()
+                                        lastPos = ch.position
+                                        if ((ch.position - down.position).getDistance() > 10f) {
+                                            didDrag = true
+                                            if (zoom > 1.02f) {
+                                                val maxPx = ((zoom - 1f) * vw * 0.55f).coerceAtLeast(0f)
+                                                val maxPy = ((zoom - 1f) * vh * 0.55f).coerceAtLeast(0f)
+                                                pan = Offset(
+                                                    (pan.x + (ch.position.x - ch.previousPosition.x)).coerceIn(-maxPx, maxPx),
+                                                    (pan.y + (ch.position.y - ch.previousPosition.y)).coerceIn(-maxPy, maxPy)
+                                                )
+                                                ch.consume()
+                                            }
+                                        }
                                     }
                                 } while (ev.changes.any { it.pressed })
+
+                                // Clean TAP handling (no drag, no pinch):
+                                if (!didPinch && !didDrag && hitPatchId == null) {
+                                    val nx = (lastPos.x - imgL) / dw.coerceAtLeast(1f)
+                                    val ny = (lastPos.y - imgT) / dh.coerceAtLeast(1f)
+                                    val lines = detectedLinesMap[pageIdx].orEmpty()
+                                    val hitLine = if (nx in 0f..1f && ny in 0f..1f) {
+                                        lines.firstOrNull { ln ->
+                                            nx in ln.left..ln.right && ny in ln.top..ln.bottom
+                                        }
+                                    } else null
+
+                                    if (hitLine != null) {
+                                        // Canva-style instant tap-to-edit existing PDF line!
+                                        pushUndo()
+                                        val bgMatch = sampleSurroundingBgColor(bmp, hitLine.left, hitLine.top, hitLine.right, hitLine.bottom)
+                                        val newP = PdfTextPatch(
+                                            id = nextPatchId++,
+                                            pageIndex = pageIdx,
+                                            left = hitLine.left,
+                                            top = hitLine.top,
+                                            right = hitLine.right,
+                                            bottom = hitLine.bottom,
+                                            text = hitLine.text,
+                                            bgColor = bgMatch,
+                                            useBgPatch = true,
+                                            fontSizeSp = hitLine.fontSizePt.coerceIn(7f, 34f)
+                                        )
+                                        patches.add(newP)
+                                        selectedId = newP.id
+                                        activeTool = PdfEditTool.TEXT
+                                        showTextEditor = true
+                                        EprintHaptics.tick(view)
+                                    } else {
+                                        // Tap blank space -> deselect & HIDE border completely!
+                                        selectedId = null
+                                        if (activeTool != PdfEditTool.NONE) activeTool = PdfEditTool.NONE
+                                    }
+                                }
                             }
                         }
                 ) {
@@ -800,7 +1250,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                         dstSize = IntSize(dw.roundToInt().coerceAtLeast(1), dh.roundToInt().coerceAtLeast(1))
                     )
 
-                    // Draw live patches & text overlays on this page
+                    // Draw cached patches & text overlays on this page
                     patches.filter { it.pageIndex == pageIdx }.forEach { p ->
                         val cl = imgL + p.left * dw
                         val ct = imgT + p.top * dh
@@ -808,37 +1258,86 @@ fun PdfEditScreen(onBack: () -> Unit) {
                         val cb = imgT + p.bottom * dh
                         val rw = (cr - cl).coerceAtLeast(8f)
                         val rh = (cb - ct).coerceAtLeast(8f)
-                        val ov = renderPatchOverlayBitmap(p, rw.roundToInt(), rh.roundToInt())
-                        drawImage(
-                            image = ov.asImageBitmap(),
-                            dstOffset = IntOffset(cl.roundToInt(), ct.roundToInt()),
-                            dstSize = IntSize(rw.roundToInt(), rh.roundToInt())
-                        )
-                        ov.recycle()
+                        val mx = (cl + cr) * 0.5f
+                        val my = (ct + cb) * 0.5f
+                        val rwi = rw.roundToInt().coerceAtLeast(8)
+                        val rhi = rh.roundToInt().coerceAtLeast(8)
+
+                        val cacheKey = "${p.id}|${p.text}|${p.bgColor}|${p.useBgPatch}|${p.textColor}|${p.fontSizeSp.roundToInt()}|${p.fontFamily.name}|${p.isBold}|${p.isItalic}|${p.align.name}|$rwi|$rhi|${dh.roundToInt()}"
+                        val ov = overlayCache.getOrPut(cacheKey) {
+                            if (overlayCache.size > 40) {
+                                overlayCache.values.forEach { if (!it.isRecycled) it.recycle() }
+                                overlayCache.clear()
+                            }
+                            renderPatchOverlayBitmap(p, rwi, rhi, dh)
+                        }
 
                         val isSel = p.id == selectedId
-                        drawRect(
-                            color = if (isSel) Color(0xFF2DD4BF) else Color(0x882DD4BF),
-                            topLeft = Offset(cl, ct),
-                            size = Size(rw, rh),
-                            style = Stroke(width = if (isSel) 2.5f else 1f)
-                        )
-                        if (isSel) {
-                            val mx = (cl + cr) * 0.5f; val my = (ct + cb) * 0.5f
-                            val hl = 18f; val bh = 13f; val hw = 5f
-                            drawLine(Color.White, Offset(cl, ct), Offset(cl + hl, ct), hw)
-                            drawLine(Color.White, Offset(cl, ct), Offset(cl, ct + hl), hw)
-                            drawLine(Color.White, Offset(cr, ct), Offset(cr - hl, ct), hw)
-                            drawLine(Color.White, Offset(cr, ct), Offset(cr, ct + hl), hw)
-                            drawLine(Color.White, Offset(cr, cb), Offset(cr - hl, cb), hw)
-                            drawLine(Color.White, Offset(cr, cb), Offset(cr, cb - hl), hw)
-                            drawLine(Color.White, Offset(cl, cb), Offset(cl + hl, cb), hw)
-                            drawLine(Color.White, Offset(cl, cb), Offset(cl, cb - hl), hw)
-                            drawLine(Color.White, Offset(mx - bh, ct), Offset(mx + bh, ct), hw, cap = StrokeCap.Round)
-                            drawLine(Color.White, Offset(mx - bh, cb), Offset(mx + bh, cb), hw, cap = StrokeCap.Round)
-                            drawLine(Color.White, Offset(cl, my - bh), Offset(cl, my + bh), hw, cap = StrokeCap.Round)
-                            drawLine(Color.White, Offset(cr, my - bh), Offset(cr, my + bh), hw, cap = StrokeCap.Round)
+                        val bgForContrast = if (p.useBgPatch) p.bgColor else sampleRegionMedianColor(bmp, p.left, p.top, p.right, p.bottom)
+                        val (borderColor, handleColor) = computeContrastColors(bgForContrast)
+
+                        withTransform({
+                            if (p.rotationDeg != 0f) rotate(p.rotationDeg, Offset(mx, my))
+                        }) {
+                            drawImage(
+                                image = ov.asImageBitmap(),
+                                dstOffset = IntOffset(cl.roundToInt(), ct.roundToInt()),
+                                dstSize = IntSize(rwi, rhi)
+                            )
+
+                            // Border ONLY when selected! (Preview-only; never saved to PDF)
+                            if (isSel) {
+                                drawRect(
+                                    color = borderColor,
+                                    topLeft = Offset(cl, ct),
+                                    size = Size(rw, rh),
+                                    style = Stroke(width = 3f)
+                                )
+                                val hl = 20f; val bh = 14f; val hw = 6.5f
+                                // Thick high-contrast corner L-handles
+                                drawLine(handleColor, Offset(cl, ct), Offset(cl + hl, ct), hw, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(cl, ct), Offset(cl, ct + hl), hw, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(cr, ct), Offset(cr - hl, ct), hw, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(cr, ct), Offset(cr, ct + hl), hw, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(cr, cb), Offset(cr - hl, cb), hw, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(cr, cb), Offset(cr, cb - hl), hw, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(cl, cb), Offset(cl + hl, cb), hw, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(cl, cb), Offset(cl, cb - hl), hw, cap = StrokeCap.Round)
+                                // Side mid-bars
+                                drawLine(handleColor, Offset(mx - bh, ct), Offset(mx + bh, ct), hw, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mx - bh, cb), Offset(mx + bh, cb), hw, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(cl, my - bh), Offset(cl, my + bh), hw, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(cr, my - bh), Offset(cr, my + bh), hw, cap = StrokeCap.Round)
+                                // PixelLab-style bottom Rotate Arc handle
+                                drawLine(borderColor.copy(alpha = 0.7f), Offset(mx, cb), Offset(mx, cb + 32f), 2f)
+                                drawCircle(Color.White, radius = 12f, center = Offset(mx, cb + 38f))
+                                drawCircle(handleColor, radius = 12f, center = Offset(mx, cb + 38f), style = Stroke(3f))
+                            }
                         }
+                    }
+                }
+            }
+
+            if (eyedropperTarget != null) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xE60F766E),
+                    border = BorderStroke(1.2.dp, Color(0xFF2DD4BF)),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Colorize, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text("Tap any area on PDF to pick color", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        Icon(
+                            Icons.Default.Close,
+                            "Cancel",
+                            tint = Color(0xFF99F6E4),
+                            modifier = Modifier.size(16.dp).clickable { eyedropperTarget = null }
+                        )
                     }
                 }
             }
@@ -846,239 +1345,517 @@ fun PdfEditScreen(onBack: () -> Unit) {
             if (isBusy) PdfBusyPill(busyLabel)
         }
 
-        if (readyFile != null) {
-            EprintExpandableDrawer(
-                expanded = drawerExpanded,
-                onToggle = { drawerExpanded = !drawerExpanded; EprintHaptics.tick(view) },
-                drawerLabel = if (selectedPatch != null) "Edit selected patch / text" else "+ Patch or + Text",
-                expandedContent = {
-                    // Add Patch / Edit Text / Auto Color / Delete
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Surface(
-                            onClick = { addNewPatch(withText = false) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFF0F766E),
-                            border = BorderStroke(1.dp, Color(0xFF2DD4BF)),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                                Text("+ Patch", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Surface(
-                            onClick = {
-                                if (selectedPatch != null) showTextEditor = true
-                                else addNewPatch(withText = true)
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFF0284C7),
-                            border = BorderStroke(1.dp, Color(0xFF7DD3FC)),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                                Text(if (selectedPatch != null) "Edit Text" else "+ Text", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        if (selectedPatch != null) {
-                            Surface(
-                                onClick = {
-                                    val bmp = pageBmp ?: return@Surface
-                                    pushUndo()
-                                    val c = sampleSurroundingBgColor(bmp, selectedPatch.left, selectedPatch.top, selectedPatch.right, selectedPatch.bottom)
-                                    updateSelected { it.copy(bgColor = c, useBgPatch = true) }
-                                    EprintHaptics.tick(view)
-                                    EprintNotifier.notifyInfo("Background color matched")
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFF152A35),
-                                border = BorderStroke(1.dp, Color(0xFF2DD4BF)),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                                    Text("Auto BG", color = Color(0xFF2DD4BF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            Surface(
-                                onClick = {
-                                    pushUndo()
-                                    patches.removeAll { it.id == selectedPatch.id }
-                                    selectedId = null
-                                    EprintHaptics.tick(view)
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFF3B1A1F),
-                                border = BorderStroke(1.dp, Color(0xFFF87171))
-                            ) {
-                                Icon(Icons.Default.DeleteOutline, "Delete", tint = Color(0xFFF87171), modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp).size(16.dp))
-                            }
-                        }
-                    }
-
-                    if (selectedPatch != null) {
-                        // Patch BG color swatches + Text Style
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("BG", color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                            listOf(
-                                AndroidColor.WHITE,
-                                AndroidColor.rgb(252, 248, 232),
-                                AndroidColor.rgb(241, 245, 249),
-                                AndroidColor.rgb(219, 234, 254)
-                            ).forEach { col ->
-                                Surface(
-                                    onClick = { updateSelected { it.copy(bgColor = col, useBgPatch = true) }; EprintHaptics.tick(view) },
-                                    color = Color(col),
-                                    shape = CircleShape,
-                                    border = BorderStroke(if (selectedPatch.useBgPatch && selectedPatch.bgColor == col) 2.dp else 1.dp, if (selectedPatch.useBgPatch && selectedPatch.bgColor == col) Color(0xFF2DD4BF) else Color(0xFF64748B)),
-                                    modifier = Modifier.size(20.dp)
-                                ) {}
-                            }
-                            Surface(
-                                onClick = { updateSelected { it.copy(useBgPatch = !it.useBgPatch) }; EprintHaptics.tick(view) },
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (!selectedPatch.useBgPatch) Color(0xFF0F766E) else Color(0xFF152A35),
-                                border = BorderStroke(1.dp, Color(0xFF284656))
-                            ) {
-                                Text(if (selectedPatch.useBgPatch) "Patch On" else "No Patch", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
-                            }
-                            EditFontFamily.entries.forEach { ff ->
-                                val sel = selectedPatch.fontFamily == ff
-                                Surface(
-                                    onClick = { updateSelected { it.copy(fontFamily = ff) }; EprintHaptics.tick(view) },
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (sel) Color(0xFF0F766E) else Color(0xFF152A35),
-                                    border = BorderStroke(1.dp, if (sel) Color(0xFF2DD4BF) else Color(0xFF284656))
-                                ) {
-                                    Text(ff.label, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
-                                }
-                            }
-                            Surface(
-                                onClick = { updateSelected { it.copy(isBold = !it.isBold) }; EprintHaptics.tick(view) },
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (selectedPatch.isBold) Color(0xFFF59E0B) else Color(0xFF152A35)
-                            ) {
-                                Text("B", color = if (selectedPatch.isBold) Color(0xFF1C1917) else Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
-                            }
-                            Surface(
-                                onClick = { updateSelected { it.copy(isItalic = !it.isItalic) }; EprintHaptics.tick(view) },
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (selectedPatch.isItalic) Color(0xFFF59E0B) else Color(0xFF152A35)
-                            ) {
-                                Text("I", color = if (selectedPatch.isItalic) Color(0xFF1C1917) else Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
-                            }
-                        }
-
-                        // Text size + Text Color
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            listOf(
+        // ==================== INLINE CONTEXT STRIP (COLOR / SIZE / ROTATE / FONT / ALIGN) ====================
+        if (readyFile != null && selectedPatch != null && activeTool != PdfEditTool.NONE && activeTool != PdfEditTool.TEXT) {
+            Surface(
+                color = Color(0xFF102029),
+                border = BorderStroke(0.5.dp, Color(0xFF254454)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                when (activeTool) {
+                    PdfEditTool.COLOR -> {
+                        QuickColorStrip(
+                            title = "Text",
+                            swatches = listOf(
                                 AndroidColor.rgb(15, 23, 42),
+                                AndroidColor.WHITE,
                                 AndroidColor.rgb(29, 78, 216),
                                 AndroidColor.rgb(185, 28, 28),
                                 AndroidColor.rgb(15, 118, 110)
-                            ).forEach { col ->
-                                Surface(
-                                    onClick = { updateSelected { it.copy(textColor = col) }; EprintHaptics.tick(view) },
-                                    color = Color(col),
-                                    shape = CircleShape,
-                                    border = BorderStroke(if (selectedPatch.textColor == col) 2.dp else 1.dp, if (selectedPatch.textColor == col) Color(0xFF2DD4BF) else Color.White.copy(alpha = 0.4f)),
-                                    modifier = Modifier.size(20.dp)
-                                ) {}
+                            ),
+                            selectedColor = selectedPatch.textColor,
+                            onPick = { c -> updateSelected { it.copy(textColor = c) }; EprintHaptics.tick(view) },
+                            onOpenWheel = {
+                                colorRevertSnapshot = selectedPatch.textColor
+                                showColorWheelFor = ColorTarget.TEXT
+                            },
+                            onDone = { activeTool = PdfEditTool.NONE },
+                            onCancel = {
+                                colorRevertSnapshot?.let { old -> updateSelected { it.copy(textColor = old) } }
+                                colorRevertSnapshot = null
+                                activeTool = PdfEditTool.NONE
                             }
-                            EditTextAlign.entries.forEach { al ->
-                                val sel = selectedPatch.align == al
-                                Surface(
-                                    onClick = { updateSelected { it.copy(align = al) }; EprintHaptics.tick(view) },
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (sel) Color(0xFF0284C7) else Color(0xFF152A35)
-                                ) {
-                                    Text(al.label, color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
-                                }
+                        )
+                    }
+                    PdfEditTool.BG -> {
+                        QuickColorStrip(
+                            title = "BG",
+                            swatches = listOf(
+                                AndroidColor.WHITE,
+                                AndroidColor.rgb(252, 248, 232),
+                                AndroidColor.rgb(241, 245, 249),
+                                AndroidColor.rgb(219, 234, 254),
+                                AndroidColor.rgb(15, 23, 42)
+                            ),
+                            selectedColor = if (selectedPatch.useBgPatch) selectedPatch.bgColor else null,
+                            showBgToggles = true,
+                            useBgPatch = selectedPatch.useBgPatch,
+                            onToggleNoPatch = {
+                                updateSelected { it.copy(useBgPatch = !it.useBgPatch) }
+                                EprintHaptics.tick(view)
+                            },
+                            onAutoBg = {
+                                val bmp = pageBmp ?: return@QuickColorStrip
+                                pushUndo()
+                                val c = sampleSurroundingBgColor(bmp, selectedPatch.left, selectedPatch.top, selectedPatch.right, selectedPatch.bottom)
+                                updateSelected { it.copy(bgColor = c, useBgPatch = true) }
+                                EprintHaptics.tick(view)
+                                EprintNotifier.notifyInfo("BG matched")
+                            },
+                            onPick = { c -> updateSelected { it.copy(bgColor = c, useBgPatch = true) }; EprintHaptics.tick(view) },
+                            onOpenWheel = {
+                                colorRevertSnapshot = selectedPatch.bgColor
+                                showColorWheelFor = ColorTarget.BG
+                            },
+                            onDone = { activeTool = PdfEditTool.NONE },
+                            onCancel = {
+                                colorRevertSnapshot?.let { old -> updateSelected { it.copy(bgColor = old) } }
+                                colorRevertSnapshot = null
+                                activeTool = PdfEditTool.NONE
+                            }
+                        )
+                    }
+                    PdfEditTool.SIZE -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Size", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            SmallStepCircle("-") {
+                                updateSelected { it.copy(fontSizeSp = (it.fontSizeSp - 1f).coerceIn(6f, 44f)) }
+                                EprintHaptics.tick(view)
                             }
                             Slider(
                                 value = selectedPatch.fontSizeSp,
                                 onValueChange = { nv -> updateSelected { it.copy(fontSizeSp = nv) } },
-                                valueRange = 6f..34f,
-                                colors = SliderDefaults.colors(thumbColor = Color(0xFF2DD4BF), activeTrackColor = Color(0xFF0F766E)),
-                                modifier = Modifier.weight(1f).height(22.dp)
+                                valueRange = 6f..44f,
+                                colors = SliderDefaults.colors(thumbColor = Color(0xFF2DD4BF), activeTrackColor = Color(0xFF0D9488), inactiveTrackColor = Color(0xFF243B47)),
+                                modifier = Modifier.weight(1f).height(24.dp)
                             )
+                            SmallStepCircle("+") {
+                                updateSelected { it.copy(fontSizeSp = (it.fontSizeSp + 1f).coerceIn(6f, 44f)) }
+                                EprintHaptics.tick(view)
+                            }
+                            Text("${selectedPatch.fontSizeSp.roundToInt()}", color = Color(0xFF2DD4BF), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp), textAlign = TextAlign.End)
+                            Icon(Icons.Default.Check, "Done", tint = Color(0xFF2DD4BF), modifier = Modifier.size(20.dp).clickable { activeTool = PdfEditTool.NONE })
                         }
                     }
-                },
-                primaryContent = {
+                    PdfEditTool.ROTATE -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Angle", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            SmallStepCircle("-") {
+                                updateSelected { it.copy(rotationDeg = (it.rotationDeg - 1f).coerceIn(-180f, 180f)) }
+                                EprintHaptics.tick(view)
+                            }
+                            Slider(
+                                value = selectedPatch.rotationDeg,
+                                onValueChange = { nv ->
+                                    val snap = if (kotlin.math.abs(nv) < 3f) 0f else nv
+                                    updateSelected { it.copy(rotationDeg = snap) }
+                                },
+                                valueRange = -180f..180f,
+                                colors = SliderDefaults.colors(thumbColor = Color(0xFF2DD4BF), activeTrackColor = Color(0xFF0D9488), inactiveTrackColor = Color(0xFF243B47)),
+                                modifier = Modifier.weight(1f).height(24.dp)
+                            )
+                            SmallStepCircle("+") {
+                                updateSelected { it.copy(rotationDeg = (it.rotationDeg + 1f).coerceIn(-180f, 180f)) }
+                                EprintHaptics.tick(view)
+                            }
+                            Text("${selectedPatch.rotationDeg.roundToInt()}°", color = Color(0xFF2DD4BF), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(32.dp), textAlign = TextAlign.End)
+                            Icon(Icons.Default.Check, "Done", tint = Color(0xFF2DD4BF), modifier = Modifier.size(20.dp).clickable { activeTool = PdfEditTool.NONE })
+                        }
+                    }
+                    PdfEditTool.FONT -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Font", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            EditFontFamily.entries.forEach { ff ->
+                                val sel = selectedPatch.fontFamily == ff
+                                Surface(
+                                    onClick = { updateSelected { it.copy(fontFamily = ff) }; EprintHaptics.tick(view) },
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (sel) Color(0xFF0D9488) else Color(0xFF1A313D),
+                                    border = BorderStroke(1.dp, if (sel) Color(0xFF2DD4BF) else Color(0xFF2B4C5E)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                        Text(ff.label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            Icon(Icons.Default.Check, "Done", tint = Color(0xFF2DD4BF), modifier = Modifier.size(20.dp).clickable { activeTool = PdfEditTool.NONE })
+                        }
+                    }
+                    PdfEditTool.ALIGN -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Align", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            listOf(
+                                Triple(EditTextAlign.LEFT, "Left", Icons.Default.FormatAlignLeft),
+                                Triple(EditTextAlign.CENTER, "Center", Icons.Default.FormatAlignCenter),
+                                Triple(EditTextAlign.RIGHT, "Right", Icons.Default.FormatAlignRight)
+                            ).forEach { (al, label, ic) ->
+                                val sel = selectedPatch.align == al
+                                Surface(
+                                    onClick = { updateSelected { it.copy(align = al) }; EprintHaptics.tick(view) },
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (sel) Color(0xFF0D9488) else Color(0xFF1A313D),
+                                    border = BorderStroke(1.dp, if (sel) Color(0xFF2DD4BF) else Color(0xFF2B4C5E)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(ic, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            Icon(Icons.Default.Check, "Done", tint = Color(0xFF2DD4BF), modifier = Modifier.size(20.dp).clickable { activeTool = PdfEditTool.NONE })
+                        }
+                    }
+                    else -> {}
+                }
+            }
+        }
+
+        // ==================== CLEAN SINGLE-ROW SLIDING CIRCULAR TOOLBAR ====================
+        if (readyFile != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0C1820))
+            ) {
+                val hasText = selectedPatch != null && selectedPatch.text.isNotEmpty()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ToolbarCircleButton(
+                        icon = if (hasText) Icons.Default.Edit else Icons.Default.TextFields,
+                        label = if (hasText) "Edit" else "Text",
+                        active = activeTool == PdfEditTool.TEXT || showTextEditor,
+                        onClick = {
+                            if (selectedPatch != null) {
+                                activeTool = PdfEditTool.TEXT
+                                showTextEditor = true
+                            } else {
+                                addNewBox(initialText = "", openEditor = true, useBg = false)
+                            }
+                            EprintHaptics.tick(view)
+                        }
+                    )
+                    ToolbarCircleButton(
+                        icon = Icons.Default.Palette,
+                        label = "Color",
+                        active = activeTool == PdfEditTool.COLOR,
+                        onClick = {
+                            if (selectedPatch == null) {
+                                EprintNotifier.notifyInfo("Select or add text first")
+                            } else {
+                                colorRevertSnapshot = selectedPatch.textColor
+                                activeTool = if (activeTool == PdfEditTool.COLOR) PdfEditTool.NONE else PdfEditTool.COLOR
+                            }
+                            EprintHaptics.tick(view)
+                        }
+                    )
+                    ToolbarCircleButton(
+                        icon = Icons.Default.FormatColorFill,
+                        label = "BG",
+                        active = activeTool == PdfEditTool.BG,
+                        onClick = {
+                            if (selectedPatch == null) {
+                                addNewBox(initialText = "", openEditor = false, useBg = true)
+                                activeTool = PdfEditTool.BG
+                            } else {
+                                colorRevertSnapshot = selectedPatch.bgColor
+                                activeTool = if (activeTool == PdfEditTool.BG) PdfEditTool.NONE else PdfEditTool.BG
+                            }
+                            EprintHaptics.tick(view)
+                        }
+                    )
+                    ToolbarCircleButton(
+                        icon = Icons.Default.AutoFixHigh,
+                        label = "Auto BG",
+                        active = false,
+                        onClick = {
+                            val bmp = pageBmp ?: return@ToolbarCircleButton
+                            if (selectedPatch == null) {
+                                EprintNotifier.notifyInfo("Select a patch first")
+                            } else {
+                                pushUndo()
+                                val c = sampleSurroundingBgColor(bmp, selectedPatch.left, selectedPatch.top, selectedPatch.right, selectedPatch.bottom)
+                                updateSelected { it.copy(bgColor = c, useBgPatch = true) }
+                                EprintNotifier.notifyInfo("BG matched")
+                            }
+                            EprintHaptics.tick(view)
+                        }
+                    )
+                    ToolbarCircleButton(
+                        icon = Icons.Default.FormatSize,
+                        label = "Size",
+                        active = activeTool == PdfEditTool.SIZE,
+                        onClick = {
+                            if (selectedPatch == null) EprintNotifier.notifyInfo("Select text first")
+                            else activeTool = if (activeTool == PdfEditTool.SIZE) PdfEditTool.NONE else PdfEditTool.SIZE
+                            EprintHaptics.tick(view)
+                        }
+                    )
+                    ToolbarCircleButton(
+                        icon = Icons.Default.RotateRight,
+                        label = "Rotate",
+                        active = activeTool == PdfEditTool.ROTATE,
+                        onClick = {
+                            if (selectedPatch == null) EprintNotifier.notifyInfo("Select a box first")
+                            else activeTool = if (activeTool == PdfEditTool.ROTATE) PdfEditTool.NONE else PdfEditTool.ROTATE
+                            EprintHaptics.tick(view)
+                        }
+                    )
+                    ToolbarCircleButton(
+                        icon = Icons.Default.FontDownload,
+                        label = "Font",
+                        active = activeTool == PdfEditTool.FONT,
+                        onClick = {
+                            if (selectedPatch == null) EprintNotifier.notifyInfo("Select text first")
+                            else activeTool = if (activeTool == PdfEditTool.FONT) PdfEditTool.NONE else PdfEditTool.FONT
+                            EprintHaptics.tick(view)
+                        }
+                    )
+                    ToolbarCircleButton(
+                        icon = Icons.Default.FormatBold,
+                        label = "Bold",
+                        active = selectedPatch?.isBold == true,
+                        onClick = {
+                            if (selectedPatch == null) EprintNotifier.notifyInfo("Select text first")
+                            else { pushUndo(); updateSelected { it.copy(isBold = !it.isBold) } }
+                            EprintHaptics.tick(view)
+                        }
+                    )
+                    ToolbarCircleButton(
+                        icon = Icons.Default.FormatItalic,
+                        label = "Italic",
+                        active = selectedPatch?.isItalic == true,
+                        onClick = {
+                            if (selectedPatch == null) EprintNotifier.notifyInfo("Select text first")
+                            else { pushUndo(); updateSelected { it.copy(isItalic = !it.isItalic) } }
+                            EprintHaptics.tick(view)
+                        }
+                    )
+                    ToolbarCircleButton(
+                        icon = when (selectedPatch?.align) {
+                            EditTextAlign.CENTER -> Icons.Default.FormatAlignCenter
+                            EditTextAlign.RIGHT -> Icons.Default.FormatAlignRight
+                            else -> Icons.Default.FormatAlignLeft
+                        },
+                        label = "Align",
+                        active = activeTool == PdfEditTool.ALIGN,
+                        onClick = {
+                            if (selectedPatch == null) EprintNotifier.notifyInfo("Select text first")
+                            else activeTool = if (activeTool == PdfEditTool.ALIGN) PdfEditTool.NONE else PdfEditTool.ALIGN
+                            EprintHaptics.tick(view)
+                        }
+                    )
+                    ToolbarCircleButton(
+                        icon = Icons.Default.ContentCopy,
+                        label = "Copy",
+                        active = false,
+                        onClick = {
+                            val cur = selectedPatch ?: run { EprintNotifier.notifyInfo("Select a box first"); return@ToolbarCircleButton }
+                            pushUndo()
+                            val pw = cur.right - cur.left; val ph = cur.bottom - cur.top
+                            val nl = (cur.left + 0.03f).coerceIn(0f, 1f - pw)
+                            val nt = (cur.top + 0.03f).coerceIn(0f, 1f - ph)
+                            val copy = cur.copy(id = nextPatchId++, left = nl, top = nt, right = nl + pw, bottom = nt + ph)
+                            patches.add(copy)
+                            selectedId = copy.id
+                            EprintHaptics.tick(view)
+                        }
+                    )
+                    ToolbarCircleButton(
+                        icon = Icons.Default.DeleteOutline,
+                        label = "Delete",
+                        active = false,
+                        onClick = {
+                            val cur = selectedPatch ?: run { EprintNotifier.notifyInfo("Select a box first"); return@ToolbarCircleButton }
+                            pushUndo()
+                            patches.removeAll { it.id == cur.id }
+                            selectedId = null
+                            activeTool = PdfEditTool.NONE
+                            EprintHaptics.tick(view)
+                        }
+                    )
+                }
+
+                // Bottom Save / Open / Share row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, bottom = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Surface(
                         onClick = { if (!isBusy) pdfPicker.launch(arrayOf("application/pdf")) },
                         shape = RoundedCornerShape(9.dp),
                         color = Color(0xFF1A3A4A),
                         border = BorderStroke(1.dp, Color(0xFF284656)),
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(38.dp)
                     ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.FolderOpen, "New PDF", tint = Color.White, modifier = Modifier.size(18.dp)) } }
                     Button(
                         onClick = { saveOutput() },
                         enabled = !isBusy,
                         shape = RoundedCornerShape(9.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
-                        modifier = Modifier.weight(1f).height(36.dp)
+                        modifier = Modifier.weight(1f).height(38.dp)
                     ) {
-                        Icon(Icons.Default.Download, null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Save Edited PDF", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
+                        Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Save Edited PDF", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                     }
                     Surface(
                         onClick = { if (!isBusy) shareOutput() },
                         shape = RoundedCornerShape(9.dp),
                         color = Color(0xFF1A3A4A),
                         border = BorderStroke(1.dp, Color(0xFF2DD4BF)),
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(38.dp)
                     ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Share, "Share", tint = Color(0xFF2DD4BF), modifier = Modifier.size(18.dp)) } }
                 }
-            )
+            }
         }
     }
 
-    // Text Input Dialog (Full Hindi, English & Math symbols!)
+    // ==================== PIXELLAB-STYLE BIG TEXT EDITOR SCREEN ====================
     if (showTextEditor && selectedPatch != null) {
         var txt by remember(selectedPatch.id) { mutableStateOf(selectedPatch.text) }
-        Dialog(onDismissRequest = { showTextEditor = false }) {
-            Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF13242E), border = BorderStroke(1.5.dp, Color(0xFF2DD4BF))) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Write Text (हिंदी / EN / Math)", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                    OutlinedTextField(
-                        value = txt,
-                        onValueChange = { txt = it },
-                        label = { Text("Type text or math (+ − × ÷ ₹ %)", color = Color(0xFF2DD4BF), fontSize = 11.sp) },
-                        maxLines = 5,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color(0xFF2DD4BF),
-                            unfocusedBorderColor = Color(0xFF64748B)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { showTextEditor = false }, modifier = Modifier.weight(1f)) {
-                            Text("Cancel", color = Color(0xFFCBD5E1))
+        var caseMode by remember(selectedPatch.id) { mutableIntStateOf(0) }
+        Dialog(
+            onDismissRequest = { showTextEditor = false; if (activeTool == PdfEditTool.TEXT) activeTool = PdfEditTool.NONE },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFF0E1D26),
+                border = BorderStroke(1.5.dp, Color(0xFF2DD4BF)),
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .fillMaxHeight(0.68f)
+                    .imePadding()
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    // Top action bar: TT | Trash | CANCEL | OK
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF132936))
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                caseMode = (caseMode + 1) % 4
+                                txt = applyTextCase(txt, caseMode)
+                                EprintHaptics.tick(view)
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFF0D9488)
+                        ) {
+                            Text("TT", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
+                        }
+                        Surface(
+                            onClick = { txt = ""; EprintHaptics.tick(view) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFF3B1A1F),
+                            border = BorderStroke(1.dp, Color(0xFFF87171))
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, "Clear", tint = Color(0xFFF87171), modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp).size(18.dp))
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = {
+                            showTextEditor = false
+                            if (activeTool == PdfEditTool.TEXT) activeTool = PdfEditTool.NONE
+                        }) {
+                            Text("CANCEL", color = Color(0xFFCBD5E1), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                         Button(
                             onClick = {
                                 pushUndo()
                                 updateSelected { it.copy(text = txt) }
                                 showTextEditor = false
+                                activeTool = PdfEditTool.NONE
                                 EprintHaptics.confirm(view)
                             },
+                            shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Apply", fontWeight = FontWeight.Bold) }
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            Text("OK", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        }
                     }
+
+                    OutlinedTextField(
+                        value = txt,
+                        onValueChange = { txt = it },
+                        placeholder = {
+                            Text("Type text (हिंदी / English / Math + − × ÷ ₹ %)", color = Color(0xFF64748B), fontSize = 14.sp)
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            cursorColor = Color(0xFF2DD4BF)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
                 }
             }
         }
     }
 
-    // Blocked Government ID Warning Glass Dialog!
+    // ==================== PIXELLAB-STYLE FULL COLOR WHEEL DIALOG ====================
+    val wheelTarget = showColorWheelFor
+    if (wheelTarget != null && selectedPatch != null) {
+        val initial = if (wheelTarget == ColorTarget.TEXT) selectedPatch.textColor else selectedPatch.bgColor
+        ColorWheelPickerDialog(
+            initialColor = initial,
+            onDismiss = { showColorWheelFor = null },
+            onEyedropper = {
+                showColorWheelFor = null
+                activeTool = PdfEditTool.NONE
+                eyedropperTarget = wheelTarget
+                EprintNotifier.notifyInfo("Tap PDF to pick color")
+            },
+            onConfirm = { picked ->
+                pushUndo()
+                if (wheelTarget == ColorTarget.TEXT) updateSelected { it.copy(textColor = picked) }
+                else updateSelected { it.copy(bgColor = picked, useBgPatch = true) }
+                colorRevertSnapshot = null
+                showColorWheelFor = null
+                activeTool = PdfEditTool.NONE
+                EprintHaptics.confirm(view)
+            }
+        )
+    }
+
+    // ==================== BLOCKED GOV ID GLASS DIALOG ====================
     if (blockedGovIdReason != null) {
         Dialog(onDismissRequest = { blockedGovIdReason = null }) {
             Surface(
@@ -1113,9 +1890,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444), contentColor = Color.White),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("OK, Understand", fontWeight = FontWeight.Bold)
-                    }
+                    ) { Text("OK, Understand", fontWeight = FontWeight.Bold) }
                 }
             }
         }
@@ -1129,5 +1904,313 @@ fun PdfEditScreen(onBack: () -> Unit) {
             onDismiss = { showUnlockDialog = false; unlockError = null; lockedTempFile = null },
             onUnlock = { pw -> lockedTempFile?.let { ingest(it, fileName, pw) } }
         )
+    }
+}
+
+// ==================== REUSABLE PIXELLAB-STYLE UI COMPONENTS ====================
+
+@Composable
+private fun ToolbarCircleButton(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (active) Color(0xFF0D9488) else Color.White,
+            border = BorderStroke(
+                width = if (active) 1.5.dp else 1.dp,
+                color = if (active) Color(0xFF2DD4BF) else Color(0xFFE2E8F0)
+            ),
+            modifier = Modifier.size(38.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) Color.White else Color(0xFF0F172A),
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+        Text(
+            text = label,
+            color = if (active) Color(0xFF2DD4BF) else Color(0xFFE2E8F0),
+            fontSize = 9.5.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun SmallStepCircle(symbol: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = Color(0xFF1A313D),
+        border = BorderStroke(1.dp, Color(0xFF2DD4BF)),
+        modifier = Modifier.size(26.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(symbol, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+private fun QuickColorStrip(
+    title: String,
+    swatches: List<Int>,
+    selectedColor: Int?,
+    showBgToggles: Boolean = false,
+    useBgPatch: Boolean = true,
+    onToggleNoPatch: () -> Unit = {},
+    onAutoBg: () -> Unit = {},
+    onPick: (Int) -> Unit,
+    onOpenWheel: () -> Unit,
+    onDone: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Text(title, color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            swatches.forEach { col ->
+                val isSel = selectedColor == col
+                Surface(
+                    onClick = { onPick(col) },
+                    shape = CircleShape,
+                    color = Color(col),
+                    border = BorderStroke(if (isSel) 2.2.dp else 1.dp, if (isSel) Color(0xFF2DD4BF) else Color(0xFF64748B)),
+                    modifier = Modifier.size(26.dp)
+                ) {}
+            }
+            // `+` Full Color Wheel button
+            Surface(
+                onClick = onOpenWheel,
+                shape = CircleShape,
+                color = Color(0xFF1A313D),
+                border = BorderStroke(1.5.dp, Color(0xFF2DD4BF)),
+                modifier = Modifier.size(26.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Add, "More colors", tint = Color(0xFF2DD4BF), modifier = Modifier.size(16.dp))
+                }
+            }
+            if (showBgToggles) {
+                Surface(
+                    onClick = onAutoBg,
+                    shape = RoundedCornerShape(7.dp),
+                    color = Color(0xFF152A35),
+                    border = BorderStroke(1.dp, Color(0xFF2DD4BF))
+                ) {
+                    Text("Auto", color = Color(0xFF2DD4BF), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp))
+                }
+                Surface(
+                    onClick = onToggleNoPatch,
+                    shape = RoundedCornerShape(7.dp),
+                    color = if (!useBgPatch) Color(0xFF0D9488) else Color(0xFF152A35),
+                    border = BorderStroke(1.dp, Color(0xFF2B4C5E))
+                ) {
+                    Text(if (useBgPatch) "Patch" else "No BG", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp))
+                }
+            }
+        }
+        Icon(Icons.Default.Close, "Cancel", tint = Color(0xFFF87171), modifier = Modifier.size(21.dp).clickable(onClick = onCancel))
+        Icon(Icons.Default.Check, "Done", tint = Color(0xFF2DD4BF), modifier = Modifier.size(22.dp).clickable(onClick = onDone))
+    }
+}
+
+@Composable
+private fun ColorWheelPickerDialog(
+    initialColor: Int,
+    onDismiss: () -> Unit,
+    onEyedropper: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    val startHsv = remember {
+        val h = FloatArray(3)
+        AndroidColor.colorToHSV(initialColor, h)
+        h
+    }
+    var hue by remember { mutableFloatStateOf(startHsv[0]) }
+    var sat by remember { mutableFloatStateOf(startHsv[1]) }
+    var value by remember { mutableFloatStateOf(startHsv[2]) }
+    val currentArgb = AndroidColor.HSVToColor(floatArrayOf(hue, sat, value))
+    var hexInput by remember { mutableStateOf(toHexString(initialColor)) }
+
+    LaunchedEffect(hue, sat, value) {
+        hexInput = toHexString(AndroidColor.HSVToColor(floatArrayOf(hue, sat, value)))
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color(0xFF102029),
+            border = BorderStroke(1.5.dp, Color(0xFF2DD4BF))
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Live preview circle
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color(currentArgb))
+                        .border(2.dp, Color.White, CircleShape)
+                )
+
+                // Hex input + Eyedropper
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = hexInput,
+                        onValueChange = { raw ->
+                            hexInput = raw
+                            parseHexColor(raw)?.let { parsed ->
+                                val h = FloatArray(3)
+                                AndroidColor.colorToHSV(parsed, h)
+                                hue = h[0]; sat = h[1]; value = h[2]
+                            }
+                        },
+                        label = { Text("Hex Code", color = Color(0xFF2DD4BF), fontSize = 10.sp) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFF2DD4BF),
+                            unfocusedBorderColor = Color(0xFF335769)
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        onClick = onEyedropper,
+                        shape = CircleShape,
+                        color = Color(0xFF0D9488),
+                        border = BorderStroke(1.dp, Color(0xFF2DD4BF)),
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Colorize, "Pick from PDF", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+
+                // Hue/Saturation Color Wheel
+                Canvas(
+                    modifier = Modifier
+                        .size(210.dp)
+                        .clip(CircleShape)
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                fun updateFrom(pt: Offset) {
+                                    val cx = size.width * 0.5f
+                                    val cy = size.height * 0.5f
+                                    val r = min(cx, cy).coerceAtLeast(1f)
+                                    val dx = pt.x - cx; val dy = pt.y - cy
+                                    val dist = sqrt(dx * dx + dy * dy).coerceAtMost(r)
+                                    var ang = (atan2(dy, dx) * 180.0 / PI).toFloat()
+                                    if (ang < 0f) ang += 360f
+                                    hue = ang
+                                    sat = (dist / r).coerceIn(0f, 1f)
+                                }
+                                updateFrom(down.position)
+                                do {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.pressed } ?: break
+                                    updateFrom(ch.position)
+                                    ch.consume()
+                                } while (ev.changes.any { it.pressed })
+                            }
+                        }
+                ) {
+                    val cx = size.width * 0.5f
+                    val cy = size.height * 0.5f
+                    val r = min(cx, cy)
+                    drawCircle(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(
+                                Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red
+                            ),
+                            center = Offset(cx, cy)
+                        ),
+                        radius = r,
+                        center = Offset(cx, cy)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color.White, Color.Transparent),
+                            center = Offset(cx, cy),
+                            radius = r
+                        ),
+                        radius = r,
+                        center = Offset(cx, cy)
+                    )
+                    val selRad = (hue * PI / 180.0).toFloat()
+                    val sx = cx + cos(selRad) * sat * r
+                    val sy = cy + sin(selRad) * sat * r
+                    drawCircle(Color.White, radius = 9f, center = Offset(sx, sy), style = Stroke(3.5f))
+                    drawCircle(Color.Black, radius = 11f, center = Offset(sx, sy), style = Stroke(1.5f))
+                }
+
+                // Saturation slider
+                Column(Modifier.fillMaxWidth()) {
+                    Text("Saturation", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                    Slider(
+                        value = sat,
+                        onValueChange = { sat = it },
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(AndroidColor.HSVToColor(floatArrayOf(hue, 1f, 1f)))),
+                        modifier = Modifier.height(22.dp)
+                    )
+                }
+
+                // Brightness slider
+                Column(Modifier.fillMaxWidth()) {
+                    Text("Brightness", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                    Slider(
+                        value = value,
+                        onValueChange = { value = it },
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFF2DD4BF)),
+                        modifier = Modifier.height(22.dp)
+                    )
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                        Text("CANCEL", color = Color(0xFFCBD5E1), fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = { onConfirm(currentArgb) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("OK", fontWeight = FontWeight.ExtraBold) }
+                }
+            }
+        }
     }
 }
