@@ -76,9 +76,13 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
+import com.tom_roush.pdfbox.util.Matrix as PdfMatrix
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -232,19 +236,26 @@ private data class PdfTextPatch(
     val text: String = "",
     val bgColor: Int = AndroidColor.WHITE,
     val useBgPatch: Boolean = true,
-    val textColor: Int = AndroidColor.rgb(15, 23, 42),
+    val textColor: Int = AndroidColor.BLACK,
     val fontSizeSp: Float = 13f,
     val fontFamily: EditFontFamily = EditFontFamily.POPPINS_REG,
     val isBold: Boolean = false,
     val isItalic: Boolean = false,
     val isUnderline: Boolean = false,
     val isStrike: Boolean = false,
-    val strokeWeight: Float = 0f, // 0 = thin/normal, up to 6 = extra thick/bold
+    val strokeWeight: Float = 0f, // 0 = thin/normal, up to 10 = extra thick/bold
     val align: EditTextAlign = EditTextAlign.LEFT,
     val letterSpacingEm: Float = 0f,
     val lineSpacingMult: Float = 1.08f,
     val rotationDeg: Float = 0f,
-    val isLineReplace: Boolean = false
+    val isLineReplace: Boolean = false,
+    val origLineTop: Float? = null,
+    val origLineLeft: Float? = null
+)
+
+private data class EditorHistoryState(
+    val patches: List<PdfTextPatch>,
+    val pageBgs: Map<Int, PageBgStyle>
 )
 
 private data class DetectedPdfLine(
@@ -697,6 +708,325 @@ private fun rotatePoint(px: Float, py: Float, cx: Float, cy: Float, angleRad: Fl
     return Offset(cx + dx * c - dy * s, cy + dx * s + dy * c)
 }
 
+private fun sampleGradientColorAt(bg: PageBgStyle.Gradient, nx: Float, ny: Float, aspect: Float = 0.707f): Int {
+    val w = aspect.coerceAtLeast(0.2f)
+    val h = 1f
+    val rad = bg.angleDeg * PI / 180.0
+    val cx = w * 0.5f
+    val cy = h * 0.5f
+    val half = sqrt((w * w + h * h).toDouble()).toFloat() * 0.45f
+    val dx = (cos(rad) * half).toFloat()
+    val dy = (sin(rad) * half).toFloat()
+    val px = nx * w
+    val py = ny * h
+    val vx = 2f * dx
+    val vy = 2f * dy
+    val denom = (vx * vx + vy * vy).coerceAtLeast(0.0001f)
+    val t = (((px - (cx - dx)) * vx + (py - (cy - dy)) * vy) / denom).coerceIn(0f, 1f)
+    val sr = (bg.startArgb shr 16) and 0xFF
+    val sg = (bg.startArgb shr 8) and 0xFF
+    val sb = bg.startArgb and 0xFF
+    val er = (bg.endArgb shr 16) and 0xFF
+    val eg = (bg.endArgb shr 8) and 0xFF
+    val eb = bg.endArgb and 0xFF
+    return AndroidColor.rgb(
+        (sr + (er - sr) * t).roundToInt().coerceIn(0, 255),
+        (sg + (eg - sg) * t).roundToInt().coerceIn(0, 255),
+        (sb + (eb - sb) * t).roundToInt().coerceIn(0, 255)
+    )
+}
+
+private fun mergeOcrAndVectorLines(
+    ocrLines: List<DetectedPdfLine>,
+    vectorLines: List<DetectedPdfLine>
+): List<DetectedPdfLine> {
+    if (ocrLines.isEmpty()) return vectorLines
+    if (vectorLines.isEmpty()) return ocrLines
+    val merged = ocrLines.toMutableList()
+    for (v in vectorLines) {
+        val vH = (v.bottom - v.top).coerceAtLeast(0.001f)
+        val overlapsAny = ocrLines.any { o ->
+            val oH = (o.bottom - o.top).coerceAtLeast(0.001f)
+            val ix = (minOf(o.right, v.right) - maxOf(o.left, v.left)).coerceAtLeast(0f)
+            val iy = (minOf(o.bottom, v.bottom) - maxOf(o.top, v.top)).coerceAtLeast(0f)
+            if (ix <= 0f || iy <= 0f) return@any false
+            val vOverlap = iy / minOf(oH, vH)
+            val oW = (o.right - o.left).coerceAtLeast(0.001f)
+            val vW = (v.right - v.left).coerceAtLeast(0.001f)
+            val hOverlap = ix / minOf(oW, vW)
+            vOverlap > 0.45f && hOverlap > 0.25f
+        }
+        if (!overlapsAny) merged.add(v)
+    }
+    return merged
+}
+
+private fun measureNeededHeightNorm(ctx: Context, p: PdfTextPatch, fontSizeSp: Float): Float {
+    val refPageW = 595f
+    val refPageH = 842f
+    val boxW = ((p.right - p.left) * refPageW).coerceAtLeast(24f)
+    val padX = (boxW * 0.025f).coerceIn(1f, 8f)
+    val usableW = (boxW - padX * 2f).roundToInt().coerceAtLeast(12)
+    val boldTf = if (p.isBold) PdfBundledFonts.getBoldFileIfExists(ctx, p.fontFamily) else null
+    val tp = TextPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+        typeface = boldTf ?: PdfBundledFonts.getBase(ctx, p.fontFamily)
+        isFakeBoldText = p.isBold && boldTf == null
+        textSkewX = if (p.isItalic) -0.22f else 0f
+        letterSpacing = p.letterSpacingEm
+        textSize = fontSizeSp
+    }
+    val txt = p.text.ifEmpty { "A" }
+    val layout = StaticLayout.Builder.obtain(txt, 0, txt.length, tp, usableW)
+        .setAlignment(p.align.androidAlign)
+        .setLineSpacing(0f, p.lineSpacingMult)
+        .setIncludePad(false)
+        .build()
+    val padY = (fontSizeSp * 0.22f).coerceIn(2f, 10f)
+    return ((layout.height + padY * 2f) / refPageH).coerceIn(0.018f, 0.72f)
+}
+
+private fun renderTintedPageSafely(src: File, pageIndex: Int, bgStyle: PageBgStyle): Bitmap? {
+    val attempts = intArrayOf(2480, 1600, 1100)
+    for (maxSide in attempts) {
+        var base: Bitmap? = null
+        try {
+            base = PdfToolHelper.renderPage(src, pageIndex, maxSide = maxSide, forPrint = true) ?: return null
+            val tinted = applyPageBgMultiply(base, bgStyle)
+            if (tinted !== base && !base.isRecycled) base.recycle()
+            return tinted
+        } catch (_: OutOfMemoryError) {
+            if (base != null && !base.isRecycled) base.recycle()
+            System.gc()
+        }
+    }
+    return null
+}
+
+private fun pageRotationToUprightMatrix(rotation: Int, pw: Float, ph: Float, lx: Float, ly: Float): PdfMatrix {
+    val r = ((rotation % 360) + 360) % 360
+    return when (r) {
+        90 -> PdfMatrix(0f, 1f, -1f, 0f, lx + pw, ly)
+        180 -> PdfMatrix(-1f, 0f, 0f, -1f, lx + pw, ly + ph)
+        270 -> PdfMatrix(0f, -1f, 1f, 0f, lx, ly + ph)
+        else -> PdfMatrix(1f, 0f, 0f, 1f, lx, ly)
+    }
+}
+
+/**
+ * Draws a patch as 100% pure vector PDF graphics + subsetted TrueType font so edited text
+ * stays razor sharp at ANY zoom level (matching native PDF glyphs).
+ * Returns false only when the text contains characters missing in the chosen TTF font
+ * (e.g. Hindi Devanagari or emoji), letting the caller fall back to a 600 DPI lossless bitmap.
+ */
+private fun drawVectorTextPatch(
+    ctx: Context,
+    doc: PDDocument,
+    cs: PDPageContentStream,
+    fontCache: MutableMap<String, PDType0Font?>,
+    p: PdfTextPatch,
+    xPt: Float,
+    yPt: Float,
+    wPt: Float,
+    hPt: Float,
+    pageHPt: Float
+): Boolean {
+    val cleanText = p.text.replace("\r", "").replace("\t", "    ")
+
+    // Resolve & cache subsetted TTF font if text is present
+    var pdFont: PDType0Font? = null
+    var usedBoldAsset = false
+    if (cleanText.isNotEmpty()) {
+        val boldPath = if (p.isBold) p.fontFamily.boldAssetFile else null
+        val assetPath = boldPath ?: p.fontFamily.assetFile ?: return false
+        usedBoldAsset = boldPath != null
+        pdFont = if (fontCache.containsKey(assetPath)) {
+            fontCache[assetPath]
+        } else {
+            val loaded = try {
+                ctx.assets.open(assetPath).use { PDType0Font.load(doc, it, true) }
+            } catch (_: Exception) {
+                null
+            }
+            fontCache[assetPath] = loaded
+            loaded
+        } ?: return false
+
+        // Verify every visible character is supported by this TTF font
+        for (ch in cleanText) {
+            if (ch == '\n') continue
+            try {
+                pdFont.encode(ch.toString())
+            } catch (_: Exception) {
+                return false
+            }
+        }
+    }
+
+    cs.saveGraphicsState()
+    if (p.rotationDeg != 0f) {
+        val cx = xPt + wPt * 0.5f
+        val cy = yPt + hPt * 0.5f
+        val rad = (-p.rotationDeg * PI / 180.0).toFloat()
+        val m = PdfMatrix.getTranslateInstance(cx, cy)
+        m.concatenate(PdfMatrix.getRotateInstance(rad.toDouble(), 0f, 0f))
+        m.concatenate(PdfMatrix.getTranslateInstance(-cx, -cy))
+        cs.transform(m)
+    }
+
+    if (p.useBgPatch) {
+        val br = (p.bgColor shr 16) and 0xFF
+        val bg = (p.bgColor shr 8) and 0xFF
+        val bb = p.bgColor and 0xFF
+        cs.setNonStrokingColor(br, bg, bb)
+        cs.addRect(xPt, yPt, wPt, hPt)
+        cs.fill()
+    }
+
+    if (cleanText.isNotEmpty() && pdFont != null) {
+        val activeFont = pdFont
+        val padX = (wPt * 0.025f).coerceIn(0.6f, 6f)
+        val padY = (hPt * 0.04f).coerceIn(0.4f, 4f)
+        val usableW = (wPt - padX * 2f).coerceAtLeast(4f)
+        val usableH = (hPt - padY * 2f).coerceAtLeast(4f)
+
+        val ascentRatio = ((activeFont.fontDescriptor?.ascent ?: 800f) / 1000f).coerceIn(0.65f, 1.05f)
+        val descentRatio = (abs(activeFont.fontDescriptor?.descent ?: -200f) / 1000f).coerceIn(0.12f, 0.42f)
+
+        fun lineWidthPt(line: String, sizePt: Float): Float {
+            if (line.isEmpty()) return 0f
+            val glyphW = try {
+                (activeFont.getStringWidth(line) / 1000f) * sizePt
+            } catch (_: Exception) {
+                0f
+            }
+            val extraCharSpace = (line.length - 1).coerceAtLeast(0) * (p.letterSpacingEm * sizePt)
+            return (glyphW + extraCharSpace).coerceAtLeast(0f)
+        }
+
+        fun wrapText(sizePt: Float): List<String> {
+            val out = mutableListOf<String>()
+            val paragraphs = cleanText.split('\n')
+            for (para in paragraphs) {
+                if (para.isEmpty()) { out.add(""); continue }
+                val words = para.split(' ')
+                var current = ""
+                for (word in words) {
+                    val candidate = if (current.isEmpty()) word else "$current $word"
+                    if (lineWidthPt(candidate, sizePt) <= usableW) {
+                        current = candidate
+                    } else {
+                        if (current.isNotEmpty()) { out.add(current); current = "" }
+                        if (lineWidthPt(word, sizePt) <= usableW) {
+                            current = word
+                        } else {
+                            // Split extra-long single word by characters so it stays inside the box
+                            var chunk = ""
+                            for (ch in word) {
+                                val next = chunk + ch
+                                if (chunk.isNotEmpty() && lineWidthPt(next, sizePt) > usableW) {
+                                    out.add(chunk)
+                                    chunk = ch.toString()
+                                } else {
+                                    chunk = next
+                                }
+                            }
+                            current = chunk
+                        }
+                    }
+                }
+                if (current.isNotEmpty() || para.isEmpty()) out.add(current)
+            }
+            return if (out.isEmpty()) listOf("") else out
+        }
+
+        fun blockHeightPt(lineCount: Int, sizePt: Float): Float {
+            val singleH = sizePt * (ascentRatio + descentRatio)
+            val stepH = singleH * p.lineSpacingMult
+            return singleH + (lineCount - 1).coerceAtLeast(0) * stepH
+        }
+
+        val maxSizePt = ((p.fontSizeSp / 842f) * pageHPt.coerceAtLeast(200f)).coerceIn(3f, hPt * 0.92f)
+        var chosenSize = maxSizePt
+        var lines = wrapText(chosenSize)
+        if (blockHeightPt(lines.size, chosenSize) > usableH) {
+            var lo = 2.5f
+            var hi = maxSizePt
+            for (i in 0..9) {
+                val mid = (lo + hi) * 0.5f
+                val testLines = wrapText(mid)
+                if (blockHeightPt(testLines.size, mid) <= usableH) {
+                    chosenSize = mid
+                    lines = testLines
+                    lo = mid
+                } else {
+                    hi = mid
+                }
+            }
+        }
+
+        val tr = (p.textColor shr 16) and 0xFF
+        val tg = (p.textColor shr 8) and 0xFF
+        val tb = p.textColor and 0xFF
+        cs.setNonStrokingColor(tr, tg, tb)
+
+        val useStroke = p.strokeWeight > 0.05f || (p.isBold && !usedBoldAsset)
+        if (useStroke) {
+            val swPt = if (p.strokeWeight > 0.05f) (p.strokeWeight / 100f) * chosenSize else chosenSize * 0.032f
+            cs.setRenderingMode(RenderingMode.FILL_STROKE)
+            cs.setStrokingColor(tr, tg, tb)
+            cs.setLineWidth(swPt)
+            cs.setLineJoinStyle(1)
+            cs.setLineCapStyle(1)
+        } else {
+            cs.setRenderingMode(RenderingMode.FILL)
+        }
+
+        val singleH = chosenSize * (ascentRatio + descentRatio)
+        val lineStep = singleH * p.lineSpacingMult
+        val totalH = singleH + (lines.size - 1).coerceAtLeast(0) * lineStep
+        val blockTopY = yPt + hPt - ((hPt - totalH) * 0.5f).coerceAtLeast(padY)
+        val skew = if (p.isItalic) 0.21f else 0f
+        val linePositions = mutableListOf<Triple<Float, Float, Float>>() // (lineX, baselineY, lineW)
+
+        cs.beginText()
+        cs.setFont(activeFont, chosenSize)
+        cs.setCharacterSpacing(p.letterSpacingEm * chosenSize)
+        lines.forEachIndexed { idx, line ->
+            val lw = lineWidthPt(line, chosenSize)
+            val lineX = when (p.align) {
+                EditTextAlign.LEFT -> xPt + padX
+                EditTextAlign.CENTER -> xPt + padX + (usableW - lw) * 0.5f
+                EditTextAlign.RIGHT -> xPt + padX + (usableW - lw)
+            }
+            val baselineY = blockTopY - chosenSize * ascentRatio - idx * lineStep
+            cs.setTextMatrix(PdfMatrix(1f, 0f, skew, 1f, lineX, baselineY))
+            if (line.isNotEmpty()) cs.showText(line)
+            linePositions.add(Triple(lineX, baselineY, lw))
+        }
+        cs.endText()
+
+        // Vector underline / strikethrough lines
+        if (p.isUnderline || p.isStrike) {
+            cs.setStrokingColor(tr, tg, tb)
+            cs.setLineWidth((chosenSize * 0.065f).coerceAtLeast(0.4f))
+            linePositions.forEach { (lx, by, lw) ->
+                if (lw <= 0f) return@forEach
+                if (p.isUnderline) {
+                    val uy = by - chosenSize * 0.12f
+                    cs.moveTo(lx, uy); cs.lineTo(lx + lw, uy); cs.stroke()
+                }
+                if (p.isStrike) {
+                    val sy = by + chosenSize * 0.28f
+                    cs.moveTo(lx, sy); cs.lineTo(lx + lw, sy); cs.stroke()
+                }
+            }
+        }
+    }
+
+    cs.restoreGraphicsState()
+    return true
+}
+
 // ==================== MAIN COMPOSABLE ====================
 
 @Composable
@@ -729,10 +1059,10 @@ fun PdfEditScreen(onBack: () -> Unit) {
         }
     }
 
-    // Edits & Undo/Redo
+    // Edits & Undo/Redo (tracks BOTH patches AND page background colors!)
     val patches = remember { mutableStateListOf<PdfTextPatch>() }
-    val undoStack = remember { mutableStateListOf<List<PdfTextPatch>>() }
-    val redoStack = remember { mutableStateListOf<List<PdfTextPatch>>() }
+    val undoStack = remember { mutableStateListOf<EditorHistoryState>() }
+    val redoStack = remember { mutableStateListOf<EditorHistoryState>() }
     var selectedId by remember { mutableStateOf<Long?>(null) }
     var selectedLine by remember { mutableStateOf<DetectedPdfLine?>(null) }
     var pageSelected by remember { mutableStateOf(false) }
@@ -761,6 +1091,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
     var editingLineForDialog by remember { mutableStateOf<DetectedPdfLine?>(null) }
     var showColorWheelFor by remember { mutableStateOf<ColorTarget?>(null) }
     var colorRevertSnapshot by remember { mutableStateOf<Int?>(null) }
+    var bgUsePatchRevertSnapshot by remember { mutableStateOf<Boolean?>(null) }
     var eyedropperTarget by remember { mutableStateOf<ColorTarget?>(null) }
 
     // Resize live badge & canvas layout tracking
@@ -788,10 +1119,37 @@ fun PdfEditScreen(onBack: () -> Unit) {
         else -> EditorBarMode.NORMAL
     }
 
+    fun snapshotState() = EditorHistoryState(patches.toList(), pageBgs.toMap())
+
     fun pushUndo() {
         if (undoStack.size >= 30) undoStack.removeAt(0)
-        undoStack.add(patches.toList())
+        undoStack.add(snapshotState())
         redoStack.clear()
+    }
+
+    fun setPageBgWithSync(newBg: PageBgStyle) {
+        val current = pageBgs[pageIdx] ?: PageBgStyle.None
+        if (current == newBg) return
+        pushUndo()
+        if (newBg is PageBgStyle.None) pageBgs.remove(pageIdx) else pageBgs[pageIdx] = newBg
+        val raw = rawPageBmp
+        val aspect = if (raw != null && raw.height > 0) raw.width.toFloat() / raw.height.toFloat() else 0.707f
+        for (i in patches.indices) {
+            val p = patches[i]
+            if (p.pageIndex == pageIdx && p.isLineReplace && p.useBgPatch) {
+                val syncedBg = when (newBg) {
+                    is PageBgStyle.None -> AndroidColor.WHITE
+                    is PageBgStyle.Solid -> newBg.argb
+                    is PageBgStyle.Gradient -> sampleGradientColorAt(
+                        newBg,
+                        (p.left + p.right) * 0.5f,
+                        (p.top + p.bottom) * 0.5f,
+                        aspect
+                    )
+                }
+                patches[i] = p.copy(bgColor = syncedBg)
+            }
+        }
     }
 
     fun updateSelected(transform: (PdfTextPatch) -> PdfTextPatch) {
@@ -848,7 +1206,9 @@ fun PdfEditScreen(onBack: () -> Unit) {
         if (detectedLinesMap.containsKey(idx)) return
         scope.launch(Dispatchers.IO) {
             val ocrLines = scanBitmapOcrLines(bmp, idx)
-            val result = if (ocrLines.isNotEmpty()) ocrLines else extractVectorPdfLines(file, idx)
+            val vectorLines = extractVectorPdfLines(file, idx)
+            // Merge OCR + non-overlapping vector lines so mixed Hindi/Devanagari + English PDFs work seamlessly
+            val result = mergeOcrAndVectorLines(ocrLines, vectorLines)
             withContext(Dispatchers.Main) { detectedLinesMap[idx] = result }
         }
     }
@@ -868,7 +1228,6 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     subPanel = ActiveSubPanel.NONE
                     eyedropperTarget = null
                     zoom = 1f; pan = Offset.Zero
-                    overlayCache.values.forEach { if (!it.isRecycled) it.recycle() }
                     overlayCache.clear()
                     detectLinesForPage(file, idx, bmp)
                 }
@@ -895,11 +1254,18 @@ fun PdfEditScreen(onBack: () -> Unit) {
                 }
                 val bmp = PdfToolHelper.renderPage(unlocked, 0, maxSide = 1600, forPrint = true)
                 withContext(Dispatchers.Main) {
+                    val prevReady = readyFile
+                    val prevLocked = lockedTempFile
+                    if (prevReady != null && prevReady != unlocked) {
+                        try { prevReady.delete() } catch (_: Exception) {}
+                    }
+                    if (prevLocked != null && prevLocked != unlocked) {
+                        try { prevLocked.delete() } catch (_: Exception) {}
+                    }
                     readyFile = unlocked; fileName = name; pageCount = count; pageIdx = 0
                     rawPageBmp = bmp
                     pageBgs.clear()
                     patches.clear(); undoStack.clear(); redoStack.clear(); detectedLinesMap.clear()
-                    overlayCache.values.forEach { if (!it.isRecycled) it.recycle() }
                     overlayCache.clear()
                     selectedId = null; selectedLine = null; pageSelected = false
                     subPanel = ActiveSubPanel.NONE; eyedropperTarget = null
@@ -918,8 +1284,9 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     isBusy = false; unlockError = "Wrong password — try again"; showUnlockDialog = true
                 }
             } catch (_: Exception) {
+                try { file.delete() } catch (_: Exception) {}
                 withContext(Dispatchers.Main) {
-                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError("Cannot open PDF")
+                    isBusy = false; showUnlockDialog = false; lockedTempFile = null; EprintNotifier.notifyError("Cannot open PDF")
                 }
             }
         }
@@ -946,105 +1313,160 @@ fun PdfEditScreen(onBack: () -> Unit) {
         val snapBgs = pageBgs.toMap()
         PDFBoxResourceLoader.init(ctx.applicationContext)
         val out = File(ctx.cacheDir, "Edited_PDF_${System.nanoTime()}.pdf")
-        PDDocument.load(src).use { doc ->
-            for (pIdx in 0 until doc.numberOfPages) {
-                val bgStyle = snapBgs[pIdx] ?: PageBgStyle.None
-                val pList = snapPatches.filter { it.pageIndex == pIdx }
-                if (bgStyle is PageBgStyle.None && pList.isEmpty()) continue
+        try {
+            PDDocument.load(src).use { doc ->
+                val fontCache = mutableMapOf<String, PDType0Font?>()
+                for (pIdx in 0 until doc.numberOfPages) {
+                    val bgStyle = snapBgs[pIdx] ?: PageBgStyle.None
+                    val pList = snapPatches.filter { it.pageIndex == pIdx }
+                    if (bgStyle is PageBgStyle.None && pList.isEmpty()) continue
 
-                val page = doc.getPage(pIdx)
-                val mb = page.cropBox ?: page.mediaBox
-                val pw = mb.width
-                val ph = mb.height
+                    val page = doc.getPage(pIdx)
+                    val mb = page.cropBox ?: page.mediaBox
+                    val rawW = mb.width
+                    val rawH = mb.height
+                    val rawLx = mb.lowerLeftX
+                    val rawLy = mb.lowerLeftY
+                    val origRot = ((page.rotation % 360) + 360) % 360
 
-                // If page background solid/gradient applied -> multiply full page bitmap so text stays razor sharp!
-                var curW = pw
-                var curH = ph
-                var curLx = mb.lowerLeftX
-                var curLy = mb.lowerLeftY
-                if (bgStyle !is PageBgStyle.None) {
-                    val baseBmp = PdfToolHelper.renderPage(src, pIdx, maxSide = 2480, forPrint = true)
-                    if (baseBmp != null) {
-                        val tinted = applyPageBgMultiply(baseBmp, bgStyle)
-                        baseBmp.recycle()
-                        try {
-                            if (page.rotation != 0) {
-                                if (page.rotation % 180 != 0) {
-                                    val tmp = curW; curW = curH; curH = tmp
+                    var curW = rawW
+                    var curH = rawH
+                    var curLx = rawLx
+                    var curLy = rawLy
+                    var appliedUprightOverwrite = false
+
+                    // If page background solid/gradient applied -> multiply full page bitmap (OOM-safe retry!)
+                    if (bgStyle !is PageBgStyle.None) {
+                        val tinted = renderTintedPageSafely(src, pIdx, bgStyle)
+                        if (tinted != null) {
+                            try {
+                                if (origRot != 0) {
+                                    if (origRot % 180 != 0) {
+                                        val tmp = curW; curW = curH; curH = tmp
+                                    }
+                                    curLx = 0f; curLy = 0f
+                                    val rect = PDRectangle(curW, curH)
+                                    page.mediaBox = rect
+                                    page.cropBox = rect
+                                    page.rotation = 0
                                 }
-                                curLx = 0f; curLy = 0f
-                                val rect = com.tom_roush.pdfbox.pdmodel.common.PDRectangle(curW, curH)
-                                page.mediaBox = rect
-                                page.cropBox = rect
-                                page.rotation = 0
+                                appliedUprightOverwrite = true
+                                val pdPageImg = LosslessFactory.createFromImage(doc, tinted)
+                                PDPageContentStream(doc, page, PDPageContentStream.AppendMode.OVERWRITE, true, true).use { cs ->
+                                    cs.drawImage(pdPageImg, curLx, curLy, curW, curH)
+                                }
+                            } finally {
+                                if (!tinted.isRecycled) tinted.recycle()
                             }
-                            val pdPageImg = LosslessFactory.createFromImage(doc, tinted)
-                            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.OVERWRITE, true, true).use { cs ->
-                                cs.drawImage(pdPageImg, curLx, curLy, curW, curH)
-                            }
-                        } finally {
-                            tinted.recycle()
                         }
                     }
-                }
 
-                // Draw crisp 300 DPI lossless patch/text overlays on top
-                val scalePx = 300f / 72f
-                pList.forEach { p ->
-                    val xPt = curLx + curW * p.left
-                    val wPt = curW * (p.right - p.left)
-                    val hPt = curH * (p.bottom - p.top)
-                    val yPt = curLy + curH * (1f - p.bottom)
-                    val ovBmp = renderPatchOverlayBitmap(
-                        ctx, p,
-                        (wPt * scalePx).roundToInt().coerceIn(24, 2480),
-                        (hPt * scalePx).roundToInt().coerceIn(16, 2480),
-                        curH * scalePx
-                    )
-                    try {
-                        val pdImg = LosslessFactory.createFromImage(doc, ovBmp)
-                        PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-                            if (p.rotationDeg != 0f) {
-                                val cx = xPt + wPt * 0.5f; val cy = yPt + hPt * 0.5f
-                                val rad = (-p.rotationDeg * PI / 180.0).toFloat()
-                                val m = com.tom_roush.pdfbox.util.Matrix.getTranslateInstance(cx, cy)
-                                m.concatenate(com.tom_roush.pdfbox.util.Matrix.getRotateInstance(rad.toDouble(), 0f, 0f))
-                                m.concatenate(com.tom_roush.pdfbox.util.Matrix.getTranslateInstance(-cx, -cy))
-                                cs.saveGraphicsState(); cs.transform(m)
-                                cs.drawImage(pdImg, xPt, yPt, wPt, hPt)
-                                cs.restoreGraphicsState()
-                            } else {
-                                cs.drawImage(pdImg, xPt, yPt, wPt, hPt)
+                    if (pList.isEmpty()) continue
+
+                    // Visual upright dimensions & transform matrix (preserves native rotated PDFs cleanly!)
+                    val needRotMatrix = !appliedUprightOverwrite && origRot != 0
+                    val visW = if (needRotMatrix && origRot % 180 != 0) rawH else curW
+                    val visH = if (needRotMatrix && origRot % 180 != 0) rawW else curH
+                    val baseLx = if (needRotMatrix) 0f else curLx
+                    val baseLy = if (needRotMatrix) 0f else curLy
+
+                    PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                        if (needRotMatrix) {
+                            cs.saveGraphicsState()
+                            cs.transform(pageRotationToUprightMatrix(origRot, rawW, rawH, rawLx, rawLy))
+                        }
+
+                        // Draw each patch as PURE VECTOR PDF TEXT (sharp at infinite zoom!),
+                        // falling back to ultra-sharp 600 DPI lossless bitmap only for unsupported scripts (e.g. Hindi/emoji).
+                        val fallbackScalePx = 600f / 72f
+                        pList.forEach { p ->
+                            val xPt = baseLx + visW * p.left
+                            val wPt = visW * (p.right - p.left)
+                            val hPt = visH * (p.bottom - p.top)
+                            val yPt = baseLy + visH * (1f - p.bottom)
+
+                            val drewVector = drawVectorTextPatch(
+                                ctx = ctx,
+                                doc = doc,
+                                cs = cs,
+                                fontCache = fontCache,
+                                p = p,
+                                xPt = xPt,
+                                yPt = yPt,
+                                wPt = wPt,
+                                hPt = hPt,
+                                pageHPt = visH
+                            )
+                            if (!drewVector) {
+                                val ovW = (wPt * fallbackScalePx).roundToInt().coerceIn(24, 3200)
+                                val ovH = (hPt * fallbackScalePx).roundToInt().coerceIn(16, 3200)
+                                val ovBmp = renderPatchOverlayBitmap(
+                                    ctx, p, ovW, ovH, visH * fallbackScalePx
+                                )
+                                try {
+                                    val pdImg = LosslessFactory.createFromImage(doc, ovBmp)
+                                    if (p.rotationDeg != 0f) {
+                                        val cx = xPt + wPt * 0.5f; val cy = yPt + hPt * 0.5f
+                                        val rad = (-p.rotationDeg * PI / 180.0).toFloat()
+                                        val m = PdfMatrix.getTranslateInstance(cx, cy)
+                                        m.concatenate(PdfMatrix.getRotateInstance(rad.toDouble(), 0f, 0f))
+                                        m.concatenate(PdfMatrix.getTranslateInstance(-cx, -cy))
+                                        cs.saveGraphicsState(); cs.transform(m)
+                                        cs.drawImage(pdImg, xPt, yPt, wPt, hPt)
+                                        cs.restoreGraphicsState()
+                                    } else {
+                                        cs.drawImage(pdImg, xPt, yPt, wPt, hPt)
+                                    }
+                                } finally {
+                                    if (!ovBmp.isRecycled) ovBmp.recycle()
+                                }
                             }
                         }
-                    } finally {
-                        ovBmp.recycle()
+
+                        if (needRotMatrix) cs.restoreGraphicsState()
                     }
                 }
+                doc.save(out)
             }
-            doc.save(out)
+            return out
+        } catch (t: Throwable) {
+            try { out.delete() } catch (_: Exception) {}
+            throw t
         }
-        return out
     }
 
     fun saveOutput() {
         if (readyFile == null) return
-        isBusy = true; busyLabel = "Saving lossless edited PDF..."
+        if (patches.isEmpty() && pageBgs.isEmpty()) {
+            EprintNotifier.notifyInfo(EprintLang.t("No changes to save", "कोई बदलाव नहीं है"))
+            return
+        }
+        isBusy = true; busyLabel = "Saving vector sharp PDF..."
         scope.launch(Dispatchers.IO) {
+            var out: File? = null
             try {
-                val out = buildEditedPdfToCache()
+                out = buildEditedPdfToCache()
                 val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, "Edited_PDF_${System.currentTimeMillis()}.pdf")
                 withContext(Dispatchers.Main) {
                     isBusy = false; EprintHaptics.confirm(view); EprintNotifier.notifyPdfSaved(savedUri = uri)
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Low memory — try fewer pages") }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Save failed") }
+            } finally {
+                try { out?.delete() } catch (_: Exception) {}
             }
         }
     }
 
     fun shareOutput() {
         if (readyFile == null) return
+        if (patches.isEmpty() && pageBgs.isEmpty()) {
+            EprintNotifier.notifyInfo(EprintLang.t("No changes to share", "शेयर करने के लिए कोई बदलाव नहीं"))
+            return
+        }
         isBusy = true; busyLabel = "Preparing PDF..."
         scope.launch(Dispatchers.IO) {
             try {
@@ -1053,6 +1475,9 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     isBusy = false; EprintHaptics.confirm(view)
                     EprintShareHelper.shareCacheFile(ctx, out, "application/pdf", "Share Edited PDF")
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Low memory — try fewer pages") }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Share failed") }
             }
@@ -1163,9 +1588,10 @@ fun PdfEditScreen(onBack: () -> Unit) {
                 IconButton(
                     enabled = undoStack.isNotEmpty(),
                     onClick = {
-                        redoStack.add(patches.toList())
+                        redoStack.add(snapshotState())
                         val prev = undoStack.removeAt(undoStack.lastIndex)
-                        patches.clear(); patches.addAll(prev)
+                        patches.clear(); patches.addAll(prev.patches)
+                        pageBgs.clear(); pageBgs.putAll(prev.pageBgs)
                         selectedId = null; selectedLine = null; subPanel = ActiveSubPanel.NONE
                         EprintHaptics.tick(view)
                     },
@@ -1176,9 +1602,10 @@ fun PdfEditScreen(onBack: () -> Unit) {
                 IconButton(
                     enabled = redoStack.isNotEmpty(),
                     onClick = {
-                        undoStack.add(patches.toList())
+                        undoStack.add(snapshotState())
                         val next = redoStack.removeAt(redoStack.lastIndex)
-                        patches.clear(); patches.addAll(next)
+                        patches.clear(); patches.addAll(next.patches)
+                        pageBgs.clear(); pageBgs.putAll(next.pageBgs)
                         selectedId = null; selectedLine = null; subPanel = ActiveSubPanel.NONE
                         EprintHaptics.tick(view)
                     },
@@ -1253,6 +1680,12 @@ fun PdfEditScreen(onBack: () -> Unit) {
                 }
             } else {
                 val pImg = remember(bmp) { bmp.asImageBitmap() }
+                val rotBtnDx = with(density) { 26.dp.toPx() }
+                val rotBtnDy = with(density) { 36.dp.toPx() }
+                val btnDrawR = with(density) { 14.dp.toPx() }
+                val btnHitR = with(density) { 24.dp.toPx() }
+                val cornerHitR = with(density) { 26.dp.toPx() }
+                val edgeHitR = with(density) { 22.dp.toPx() }
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1273,9 +1706,9 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                     val py = (((down.position.y - imgT) / dh) * bmp.height).roundToInt().coerceIn(0, bmp.height - 1)
                                     val picked = bmp.getPixel(px, py)
                                     when (eyeTarget) {
-                                        ColorTarget.TEXT -> updateSelected { it.copy(textColor = picked) }
-                                        ColorTarget.BG -> updateSelected { it.copy(bgColor = picked, useBgPatch = true) }
-                                        ColorTarget.PAGE -> pageBgs[pageIdx] = PageBgStyle.Solid(picked)
+                                        ColorTarget.TEXT -> { pushUndo(); updateSelected { it.copy(textColor = picked) } }
+                                        ColorTarget.BG -> { pushUndo(); updateSelected { it.copy(bgColor = picked, useBgPatch = true) } }
+                                        ColorTarget.PAGE -> setPageBgWithSync(if (picked == AndroidColor.WHITE) PageBgStyle.None else PageBgStyle.Solid(picked))
                                     }
                                     eyedropperTarget = null
                                     EprintHaptics.confirm(view)
@@ -1294,8 +1727,8 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                     val cr = sx(curSel.right); val cb = sy(curSel.bottom)
                                     val mx = (cl + cr) * 0.5f; val my = (ct + cb) * 0.5f
                                     val rad = (curSel.rotationDeg * PI / 180.0).toFloat()
-                                    val rotBtnPos = rotatePoint(mx - 28f, cb + 44f, mx, my, rad)
-                                    val moveBtnPos = rotatePoint(mx + 28f, cb + 44f, mx, my, rad)
+                                    val rotBtnPos = rotatePoint(mx - rotBtnDx, cb + rotBtnDy, mx, my, rad)
+                                    val moveBtnPos = rotatePoint(mx + rotBtnDx, cb + rotBtnDy, mx, my, rad)
                                     val corners = listOf(
                                         PatchDragHandle.TL to rotatePoint(cl, ct, mx, my, rad),
                                         PatchDragHandle.TR to rotatePoint(cr, ct, mx, my, rad),
@@ -1312,10 +1745,10 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                     val ne = edges.minByOrNull { (it.second - down.position).getDistance() }
                                     val localPt = rotatePoint(down.position.x, down.position.y, mx, my, -rad)
                                     when {
-                                        (rotBtnPos - down.position).getDistance() < 40f -> { hitPatchId = curSel.id; hitHandle = PatchDragHandle.ROTATE }
-                                        (moveBtnPos - down.position).getDistance() < 40f -> { hitPatchId = curSel.id; hitHandle = PatchDragHandle.MOVE }
-                                        nc != null && (nc.second - down.position).getDistance() < 52f -> { hitPatchId = curSel.id; hitHandle = nc.first }
-                                        ne != null && (ne.second - down.position).getDistance() < 46f -> { hitPatchId = curSel.id; hitHandle = ne.first }
+                                        (rotBtnPos - down.position).getDistance() < btnHitR -> { hitPatchId = curSel.id; hitHandle = PatchDragHandle.ROTATE }
+                                        (moveBtnPos - down.position).getDistance() < btnHitR -> { hitPatchId = curSel.id; hitHandle = PatchDragHandle.MOVE }
+                                        nc != null && (nc.second - down.position).getDistance() < cornerHitR -> { hitPatchId = curSel.id; hitHandle = nc.first }
+                                        ne != null && (ne.second - down.position).getDistance() < edgeHitR -> { hitPatchId = curSel.id; hitHandle = ne.first }
                                         localPt.x in cl..cr && localPt.y in ct..cb -> { hitPatchId = curSel.id; hitHandle = PatchDragHandle.MOVE }
                                     }
                                 }
@@ -1430,9 +1863,13 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                         }
                                         if (hitLine != null) {
                                             val existing = patches.firstOrNull { p ->
-                                                p.pageIndex == pageIdx &&
-                                                    abs(p.top - hitLine.top) < 0.015f &&
-                                                    abs(p.left - hitLine.left) < 0.03f
+                                                p.pageIndex == pageIdx && (
+                                                    (p.origLineTop != null && p.origLineLeft != null &&
+                                                        abs(p.origLineTop - hitLine.top) < 0.008f &&
+                                                        abs(p.origLineLeft - hitLine.left) < 0.012f) ||
+                                                        (abs(p.top - hitLine.top) < 0.015f &&
+                                                            abs(p.left - hitLine.left) < 0.03f)
+                                                    )
                                             }
                                             if (existing != null) {
                                                 selectedId = existing.id; selectedLine = null
@@ -1497,8 +1934,8 @@ fun PdfEditScreen(onBack: () -> Unit) {
                         val mx = (cl + cr) * 0.5f; val my = (ct + cb) * 0.5f
                         val rwi = rw.roundToInt().coerceAtLeast(8); val rhi = rh.roundToInt().coerceAtLeast(8)
 
-                        val maxOvW = 1600
-                        val maxOvH = 1200
+                        val maxOvW = if (zoom > 2f) 2048 else 1600
+                        val maxOvH = if (zoom > 2f) 1536 else 1200
                         val scaleDown = min(1f, min(maxOvW / rwi.toFloat(), maxOvH / rhi.toFloat()))
                         val ovW = (rwi * scaleDown).roundToInt().coerceAtLeast(24)
                         val ovH = (rhi * scaleDown).roundToInt().coerceAtLeast(16)
@@ -1533,28 +1970,30 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                 drawRoundRect(Color.White, Offset(mx - 13f, cb - 5f), Size(26f, 10f), CornerRadius(5f))
                                 drawRoundRect(handleColor, Offset(mx - 13f, cb - 5f), Size(26f, 10f), CornerRadius(5f), style = Stroke(2.2f))
 
-                                // Canva-style Rotate (↻) and Move (✛) white circles with crisp arrowheads
-                                val rc = Offset(mx - 28f, cb + 44f)
-                                val mc = Offset(mx + 28f, cb + 44f)
-                                drawCircle(Color.White, radius = 18f, center = rc)
-                                drawCircle(borderColor, radius = 18f, center = rc, style = Stroke(2.2f))
-                                drawArc(handleColor, -40f, 270f, false, Offset(rc.x - 8f, rc.y - 8f), Size(16f, 16f), style = Stroke(2.4f, cap = StrokeCap.Round))
+                                // Canva-style Rotate (↻) and Move (✛) white circles matching dp hit targets
+                                val rc = Offset(mx - rotBtnDx, cb + rotBtnDy)
+                                val mc = Offset(mx + rotBtnDx, cb + rotBtnDy)
+                                val icoR = btnDrawR * 0.45f
+                                drawCircle(Color.White, radius = btnDrawR, center = rc)
+                                drawCircle(borderColor, radius = btnDrawR, center = rc, style = Stroke(2.2f))
+                                drawArc(handleColor, -40f, 270f, false, Offset(rc.x - icoR, rc.y - icoR), Size(icoR * 2f, icoR * 2f), style = Stroke(2.4f, cap = StrokeCap.Round))
                                 // Rotate arrowhead
-                                drawLine(handleColor, Offset(rc.x + 6f, rc.y - 5f), Offset(rc.x + 10f, rc.y - 10f), 2.2f, cap = StrokeCap.Round)
-                                drawLine(handleColor, Offset(rc.x + 6f, rc.y - 5f), Offset(rc.x + 1f, rc.y - 6f), 2.2f, cap = StrokeCap.Round)
-                                drawCircle(Color.White, radius = 18f, center = mc)
-                                drawCircle(borderColor, radius = 18f, center = mc, style = Stroke(2.2f))
-                                drawLine(handleColor, Offset(mc.x - 8f, mc.y), Offset(mc.x + 8f, mc.y), 2.2f, cap = StrokeCap.Round)
-                                drawLine(handleColor, Offset(mc.x, mc.y - 8f), Offset(mc.x, mc.y + 8f), 2.2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(rc.x + icoR * 0.75f, rc.y - icoR * 0.62f), Offset(rc.x + icoR * 1.25f, rc.y - icoR * 1.25f), 2.2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(rc.x + icoR * 0.75f, rc.y - icoR * 0.62f), Offset(rc.x + icoR * 0.12f, rc.y - icoR * 0.75f), 2.2f, cap = StrokeCap.Round)
+                                drawCircle(Color.White, radius = btnDrawR, center = mc)
+                                drawCircle(borderColor, radius = btnDrawR, center = mc, style = Stroke(2.2f))
+                                drawLine(handleColor, Offset(mc.x - icoR, mc.y), Offset(mc.x + icoR, mc.y), 2.2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x, mc.y - icoR), Offset(mc.x, mc.y + icoR), 2.2f, cap = StrokeCap.Round)
                                 // Move 4-way arrowheads
-                                drawLine(handleColor, Offset(mc.x, mc.y - 8f), Offset(mc.x - 3f, mc.y - 5f), 2f, cap = StrokeCap.Round)
-                                drawLine(handleColor, Offset(mc.x, mc.y - 8f), Offset(mc.x + 3f, mc.y - 5f), 2f, cap = StrokeCap.Round)
-                                drawLine(handleColor, Offset(mc.x, mc.y + 8f), Offset(mc.x - 3f, mc.y + 5f), 2f, cap = StrokeCap.Round)
-                                drawLine(handleColor, Offset(mc.x, mc.y + 8f), Offset(mc.x + 3f, mc.y + 5f), 2f, cap = StrokeCap.Round)
-                                drawLine(handleColor, Offset(mc.x - 8f, mc.y), Offset(mc.x - 5f, mc.y - 3f), 2f, cap = StrokeCap.Round)
-                                drawLine(handleColor, Offset(mc.x - 8f, mc.y), Offset(mc.x - 5f, mc.y + 3f), 2f, cap = StrokeCap.Round)
-                                drawLine(handleColor, Offset(mc.x + 8f, mc.y), Offset(mc.x + 5f, mc.y - 3f), 2f, cap = StrokeCap.Round)
-                                drawLine(handleColor, Offset(mc.x + 8f, mc.y), Offset(mc.x + 5f, mc.y + 3f), 2f, cap = StrokeCap.Round)
+                                val ah = icoR * 0.38f
+                                drawLine(handleColor, Offset(mc.x, mc.y - icoR), Offset(mc.x - ah, mc.y - icoR + ah), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x, mc.y - icoR), Offset(mc.x + ah, mc.y - icoR + ah), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x, mc.y + icoR), Offset(mc.x - ah, mc.y + icoR - ah), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x, mc.y + icoR), Offset(mc.x + ah, mc.y + icoR - ah), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x - icoR, mc.y), Offset(mc.x - icoR + ah, mc.y - ah), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x - icoR, mc.y), Offset(mc.x - icoR + ah, mc.y + ah), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x + icoR, mc.y), Offset(mc.x + icoR - ah, mc.y - ah), 2f, cap = StrokeCap.Round)
+                                drawLine(handleColor, Offset(mc.x + icoR, mc.y), Offset(mc.x + icoR - ah, mc.y + ah), 2f, cap = StrokeCap.Round)
                             }
                         }
                     }
@@ -1590,11 +2029,11 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     val (boxTopPx, boxBottomPx) = floatBounds
                     val pillH = with(density) { 36.dp.toPx() }
                     val gapAbove = with(density) { 10.dp.toPx() }
-                    val gapBelow = with(density) { 26.dp.toPx() }
+                    val gapBelow = with(density) { 16.dp.toPx() }
                     val minTop = with(density) { 8.dp.toPx() }
                     val maxTop = (canvasHeightPx - pillH - with(density) { 8.dp.toPx() }).coerceAtLeast(minTop)
                     val aboveTop = boxTopPx - pillH - gapAbove
-                    val belowTop = boxBottomPx + (if (selectedPatch != null) 66f else 0f) + gapBelow
+                    val belowTop = boxBottomPx + (if (selectedPatch != null) rotBtnDy + btnDrawR else 0f) + gapBelow
                     val targetYPx = if (aboveTop >= minTop) aboveTop else belowTop.coerceIn(minTop, maxTop)
                     val yDp = with(density) { targetYPx.toDp() }
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1689,7 +2128,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                         color = Color(0xFFF87171),
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(end = 10.dp).clickable { pageBgs.remove(pageIdx); EprintHaptics.tick(view) }
+                                        modifier = Modifier.padding(end = 10.dp).clickable { setPageBgWithSync(PageBgStyle.None); EprintHaptics.tick(view) }
                                     )
                                 }
                                 Icon(Icons.Default.Check, "Done", tint = Color(0xFF2DD4BF), modifier = Modifier.size(20.dp).clickable { subPanel = ActiveSubPanel.NONE })
@@ -1711,7 +2150,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                             .background(Color(argb))
                                             .border(if (isSel) 2.5.dp else 1.dp, if (isSel) Color(0xFF8B5CF6) else Color(0xFF64748B), CircleShape)
                                             .clickable {
-                                                pageBgs[pageIdx] = if (argb == AndroidColor.WHITE) PageBgStyle.None else PageBgStyle.Solid(argb)
+                                                setPageBgWithSync(if (argb == AndroidColor.WHITE) PageBgStyle.None else PageBgStyle.Solid(argb))
                                                 EprintHaptics.tick(view)
                                             }
                                     )
@@ -1727,7 +2166,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                             .clip(CircleShape)
                                             .background(Brush.linearGradient(listOf(Color(g.startArgb), Color(g.endArgb))))
                                             .border(if (isSel) 2.5.dp else 1.dp, if (isSel) Color(0xFF8B5CF6) else Color.White.copy(alpha = 0.5f), CircleShape)
-                                            .clickable { pageBgs[pageIdx] = g; EprintHaptics.tick(view) }
+                                            .clickable { setPageBgWithSync(g); EprintHaptics.tick(view) }
                                     )
                                 }
                             }
@@ -1737,11 +2176,17 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     ActiveSubPanel.TEXT_COLOR -> if (selectedPatch != null) {
                         QuickColorStrip(
                             title = "Text",
-                            swatches = listOf(AndroidColor.rgb(15, 23, 42), AndroidColor.WHITE, AndroidColor.rgb(29, 78, 216), AndroidColor.rgb(185, 28, 28), AndroidColor.rgb(15, 118, 110), AndroidColor.rgb(124, 58, 237), AndroidColor.rgb(217, 119, 6)),
+                            swatches = listOf(AndroidColor.BLACK, AndroidColor.WHITE, AndroidColor.rgb(29, 78, 216), AndroidColor.rgb(185, 28, 28), AndroidColor.rgb(15, 118, 110), AndroidColor.rgb(124, 58, 237), AndroidColor.rgb(217, 119, 6)),
                             selectedColor = selectedPatch.textColor,
-                            onPick = { c -> updateSelected { it.copy(textColor = c) }; EprintHaptics.tick(view) },
+                            onPick = { c ->
+                                if (selectedPatch.textColor != c) {
+                                    pushUndo()
+                                    updateSelected { it.copy(textColor = c) }
+                                }
+                                EprintHaptics.tick(view)
+                            },
                             onOpenWheel = { colorRevertSnapshot = selectedPatch.textColor; showColorWheelFor = ColorTarget.TEXT },
-                            onDone = { subPanel = ActiveSubPanel.NONE },
+                            onDone = { colorRevertSnapshot = null; subPanel = ActiveSubPanel.NONE },
                             onCancel = { colorRevertSnapshot?.let { old -> updateSelected { it.copy(textColor = old) } }; colorRevertSnapshot = null; subPanel = ActiveSubPanel.NONE }
                         )
                     }
@@ -1761,10 +2206,34 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                 updateSelected { it.copy(bgColor = c, useBgPatch = true) }
                                 EprintNotifier.notifyInfo("BG matched")
                             },
-                            onPick = { c -> updateSelected { it.copy(bgColor = c, useBgPatch = true) }; EprintHaptics.tick(view) },
-                            onOpenWheel = { colorRevertSnapshot = selectedPatch.bgColor; showColorWheelFor = ColorTarget.BG },
-                            onDone = { subPanel = ActiveSubPanel.NONE },
-                            onCancel = { colorRevertSnapshot?.let { old -> updateSelected { it.copy(bgColor = old) } }; colorRevertSnapshot = null; subPanel = ActiveSubPanel.NONE }
+                            onPick = { c ->
+                                if (selectedPatch.bgColor != c || !selectedPatch.useBgPatch) {
+                                    pushUndo()
+                                    updateSelected { it.copy(bgColor = c, useBgPatch = true) }
+                                }
+                                EprintHaptics.tick(view)
+                            },
+                            onOpenWheel = {
+                                colorRevertSnapshot = selectedPatch.bgColor
+                                bgUsePatchRevertSnapshot = selectedPatch.useBgPatch
+                                showColorWheelFor = ColorTarget.BG
+                            },
+                            onDone = { colorRevertSnapshot = null; bgUsePatchRevertSnapshot = null; subPanel = ActiveSubPanel.NONE },
+                            onCancel = {
+                                val oldCol = colorRevertSnapshot
+                                val oldUse = bgUsePatchRevertSnapshot
+                                if (oldCol != null || oldUse != null) {
+                                    updateSelected { p ->
+                                        p.copy(
+                                            bgColor = oldCol ?: p.bgColor,
+                                            useBgPatch = oldUse ?: p.useBgPatch
+                                        )
+                                    }
+                                }
+                                colorRevertSnapshot = null
+                                bgUsePatchRevertSnapshot = null
+                                subPanel = ActiveSubPanel.NONE
+                            }
                         )
                     }
 
@@ -1773,9 +2242,8 @@ fun PdfEditScreen(onBack: () -> Unit) {
                             val clamped = newSize.coerceIn(5f, 60f)
                             if (recordUndo) pushUndo()
                             updateSelected { p ->
-                                // Compute minimum box height needed for new font size (relative to A4 842pt height)
-                                val linesCount = p.text.count { it == '\n' }.coerceAtLeast(0) + 1
-                                val neededH = ((clamped * 1.45f * linesCount) / 842f).coerceIn(0.018f, 0.65f)
+                                // Measure actual wrapped multi-line height using StaticLayout & bundled font!
+                                val neededH = measureNeededHeightNorm(ctx, p, clamped)
                                 val curH = p.bottom - p.top
                                 val newH = if (clamped > p.fontSizeSp) maxOf(curH, neededH) else minOf(maxOf(neededH, 0.018f), curH)
                                 var nt = p.top
@@ -1845,7 +2313,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                 ).forEach { (al, lb, ic) ->
                                     val sel = selectedPatch.align == al
                                     Surface(
-                                        onClick = { updateSelected { it.copy(align = al) }; EprintHaptics.tick(view) },
+                                        onClick = { if (selectedPatch.align != al) { pushUndo(); updateSelected { it.copy(align = al) } }; EprintHaptics.tick(view) },
                                         shape = RoundedCornerShape(8.dp),
                                         color = if (sel) Color(0xFF7C3AED) else Color(0xFF1A313D),
                                         modifier = Modifier.weight(1f)
@@ -1978,7 +2446,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                 subPanel = if (subPanel == ActiveSubPanel.PAGE_COLOR) ActiveSubPanel.NONE else ActiveSubPanel.PAGE_COLOR
                             }
                             CanvaToolIcon(Icons.Default.FormatColorReset, "Reset BG", Color(0xFF64748B), false) {
-                                pageBgs.remove(pageIdx); EprintHaptics.tick(view); EprintNotifier.notifyInfo("Page reset to original")
+                                setPageBgWithSync(PageBgStyle.None); EprintHaptics.tick(view); EprintNotifier.notifyInfo("Page reset to original")
                             }
                             CanvaToolIcon(Icons.Default.TextFields, "Add Text", Color(0xFF0D9488), false) { addNewBox("", openEditor = true, useBg = false) }
                             CanvaToolIcon(Icons.Default.FormatColorFill, "BG Patch", Color(0xFF0284C7), false) { addNewBox("", openEditor = false, useBg = true) }
@@ -2024,6 +2492,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                 ) { pushUndo(); updateSelected { it.copy(useBgPatch = !it.useBgPatch) }; EprintHaptics.tick(view) }
                                 CanvaToolIcon(Icons.Default.FormatColorFill, "BG Color", Color(0xFF0EA5E9), subPanel == ActiveSubPanel.BG_COLOR) {
                                     colorRevertSnapshot = selectedPatch.bgColor
+                                    bgUsePatchRevertSnapshot = selectedPatch.useBgPatch
                                     subPanel = if (subPanel == ActiveSubPanel.BG_COLOR) ActiveSubPanel.NONE else ActiveSubPanel.BG_COLOR
                                 }
                                 CanvaToolIcon(Icons.Default.OpenWith, "Nudge", Color(0xFF10B981), subPanel == ActiveSubPanel.NUDGE) {
@@ -2152,7 +2621,9 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                             fontFamily = if (autoBold) EditFontFamily.POPPINS_BOLD else EditFontFamily.POPPINS_REG,
                                             isBold = autoBold,
                                             strokeWeight = if (autoBold) 0.6f else 0f,
-                                            isLineReplace = true
+                                            isLineReplace = true,
+                                            origLineTop = lineBeingEdited.top,
+                                            origLineLeft = lineBeingEdited.left
                                         )
                                         patches.add(newP); selectedId = newP.id; selectedLine = null
                                     } else {
@@ -2206,9 +2677,9 @@ fun PdfEditScreen(onBack: () -> Unit) {
                 when (wheelTarget) {
                     ColorTarget.TEXT -> { pushUndo(); updateSelected { it.copy(textColor = picked) } }
                     ColorTarget.BG -> { pushUndo(); updateSelected { it.copy(bgColor = picked, useBgPatch = true) } }
-                    ColorTarget.PAGE -> { pageBgs[pageIdx] = PageBgStyle.Solid(picked) }
+                    ColorTarget.PAGE -> setPageBgWithSync(if (picked == AndroidColor.WHITE) PageBgStyle.None else PageBgStyle.Solid(picked))
                 }
-                colorRevertSnapshot = null; showColorWheelFor = null; EprintHaptics.confirm(view)
+                colorRevertSnapshot = null; bgUsePatchRevertSnapshot = null; showColorWheelFor = null; EprintHaptics.confirm(view)
             }
         )
     }
@@ -2243,7 +2714,10 @@ fun PdfEditScreen(onBack: () -> Unit) {
             fileName = fileName,
             passwordError = unlockError,
             isBusy = isBusy,
-            onDismiss = { showUnlockDialog = false; unlockError = null; lockedTempFile = null },
+            onDismiss = {
+                try { lockedTempFile?.delete() } catch (_: Exception) {}
+                showUnlockDialog = false; unlockError = null; lockedTempFile = null
+            },
             onUnlock = { pw -> lockedTempFile?.let { ingest(it, fileName, pw) } }
         )
     }
@@ -2350,18 +2824,24 @@ private fun CanvaSlimSlider(
     val frac = ((value - valueRange.start) / span).coerceIn(0f, 1f)
     val latestOnChange by rememberUpdatedState(onValueChange)
     val latestOnStart by rememberUpdatedState(onDragStart)
+    val latestValue by rememberUpdatedState(value)
     Canvas(
         modifier = modifier
             .height(26.dp)
             .pointerInput(valueRange.start, valueRange.endInclusive) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    latestOnStart()
                     val pad = 8.dp.toPx()
+                    var started = false
                     fun emit(x: Float) {
                         val usable = (size.width - pad * 2f).coerceAtLeast(1f)
                         val f = ((x - pad) / usable).coerceIn(0f, 1f)
-                        latestOnChange(valueRange.start + f * span)
+                        val next = valueRange.start + f * span
+                        if (!started && abs(next - latestValue) > 0.0001f) {
+                            started = true
+                            latestOnStart()
+                        }
+                        if (started) latestOnChange(next)
                     }
                     emit(down.position.x)
                     do {
