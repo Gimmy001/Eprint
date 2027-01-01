@@ -1047,7 +1047,14 @@ fun PdfEditScreen(onBack: () -> Unit) {
     val currentPageBg = pageBgs[pageIdx] ?: PageBgStyle.None
     val displayPageBmp = remember(rawPageBmp, currentPageBg) {
         val raw = rawPageBmp ?: return@remember null
-        if (currentPageBg is PageBgStyle.None) raw else applyPageBgMultiply(raw, currentPageBg)
+        if (currentPageBg is PageBgStyle.None) raw else {
+            try {
+                applyPageBgMultiply(raw, currentPageBg)
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                raw
+            }
+        }
     }
     DisposableEffect(displayPageBmp, rawPageBmp) {
         val created = displayPageBmp
@@ -1092,6 +1099,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
     var showColorWheelFor by remember { mutableStateOf<ColorTarget?>(null) }
     var colorRevertSnapshot by remember { mutableStateOf<Int?>(null) }
     var bgUsePatchRevertSnapshot by remember { mutableStateOf<Boolean?>(null) }
+    var stripStartState by remember { mutableStateOf<EditorHistoryState?>(null) }
     var eyedropperTarget by remember { mutableStateOf<ColorTarget?>(null) }
 
     // Resize live badge & canvas layout tracking
@@ -1138,7 +1146,9 @@ fun PdfEditScreen(onBack: () -> Unit) {
             val p = patches[i]
             if (p.pageIndex == pageIdx && p.isLineReplace && p.useBgPatch) {
                 val syncedBg = when (newBg) {
-                    is PageBgStyle.None -> AndroidColor.WHITE
+                    is PageBgStyle.None -> if (raw != null) {
+                        sampleSurroundingBgColor(raw, p.left, p.top, p.right, p.bottom)
+                    } else AndroidColor.WHITE
                     is PageBgStyle.Solid -> newBg.argb
                     is PageBgStyle.Gradient -> sampleGradientColorAt(
                         newBg,
@@ -1826,7 +1836,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                             if (hitHandle != PatchDragHandle.MOVE && hitHandle != PatchDragHandle.ROTATE) {
                                                 val wCm = (np.right - np.left) * 21.0f
                                                 val hCm = (np.bottom - np.top) * 29.7f
-                                                resizingBadge = Offset(sx((np.left + np.right) * 0.5f), sy(np.top) - 34f) to
+                                                resizingBadge = Offset(sx((np.left + np.right) * 0.5f), sy(np.top) - 28.dp.toPx()) to
                                                     String.format(Locale.US, "w: %.1f  h: %.1f", wCm, hCm)
                                             }
                                         }
@@ -1954,21 +1964,28 @@ fun PdfEditScreen(onBack: () -> Unit) {
                         }) {
                             drawImage(image = ov.asImageBitmap(), dstOffset = IntOffset(cl.roundToInt(), ct.roundToInt()), dstSize = IntSize(rwi, rhi))
                             if (isSel) {
-                                drawRect(color = borderColor, topLeft = Offset(cl, ct), size = Size(rw, rh), style = Stroke(width = 3.2f))
-                                // Canva-style white circular corner handles + side pills
+                                val cornerR = with(density) { 5.dp.toPx() }
+                                val edgeLen = with(density) { 14.dp.toPx() }
+                                val edgeThick = with(density) { 5.dp.toPx() }
+                                val edgeHalfL = edgeLen * 0.5f
+                                val edgeHalfT = edgeThick * 0.5f
+                                val borderW = with(density) { 1.4.dp.toPx() }
+                                val strokeW = with(density) { 1.2.dp.toPx() }
+                                drawRect(color = borderColor, topLeft = Offset(cl, ct), size = Size(rw, rh), style = Stroke(width = borderW))
+                                // Canva-style white circular corner handles + side pills (density scaled)
                                 val corners = listOf(Offset(cl, ct), Offset(cr, ct), Offset(cr, cb), Offset(cl, cb))
                                 corners.forEach { pt ->
-                                    drawCircle(Color.White, radius = 10f, center = pt)
-                                    drawCircle(handleColor, radius = 10f, center = pt, style = Stroke(2.8f))
+                                    drawCircle(Color.White, radius = cornerR, center = pt)
+                                    drawCircle(handleColor, radius = cornerR, center = pt, style = Stroke(strokeW))
                                 }
-                                drawRoundRect(Color.White, Offset(cl - 5f, my - 13f), Size(10f, 26f), CornerRadius(5f))
-                                drawRoundRect(handleColor, Offset(cl - 5f, my - 13f), Size(10f, 26f), CornerRadius(5f), style = Stroke(2.2f))
-                                drawRoundRect(Color.White, Offset(cr - 5f, my - 13f), Size(10f, 26f), CornerRadius(5f))
-                                drawRoundRect(handleColor, Offset(cr - 5f, my - 13f), Size(10f, 26f), CornerRadius(5f), style = Stroke(2.2f))
-                                drawRoundRect(Color.White, Offset(mx - 13f, ct - 5f), Size(26f, 10f), CornerRadius(5f))
-                                drawRoundRect(handleColor, Offset(mx - 13f, ct - 5f), Size(26f, 10f), CornerRadius(5f), style = Stroke(2.2f))
-                                drawRoundRect(Color.White, Offset(mx - 13f, cb - 5f), Size(26f, 10f), CornerRadius(5f))
-                                drawRoundRect(handleColor, Offset(mx - 13f, cb - 5f), Size(26f, 10f), CornerRadius(5f), style = Stroke(2.2f))
+                                drawRoundRect(Color.White, Offset(cl - edgeHalfT, my - edgeHalfL), Size(edgeThick, edgeLen), CornerRadius(edgeHalfT))
+                                drawRoundRect(handleColor, Offset(cl - edgeHalfT, my - edgeHalfL), Size(edgeThick, edgeLen), CornerRadius(edgeHalfT), style = Stroke(strokeW))
+                                drawRoundRect(Color.White, Offset(cr - edgeHalfT, my - edgeHalfL), Size(edgeThick, edgeLen), CornerRadius(edgeHalfT))
+                                drawRoundRect(handleColor, Offset(cr - edgeHalfT, my - edgeHalfL), Size(edgeThick, edgeLen), CornerRadius(edgeHalfT), style = Stroke(strokeW))
+                                drawRoundRect(Color.White, Offset(mx - edgeHalfL, ct - edgeHalfT), Size(edgeLen, edgeThick), CornerRadius(edgeHalfT))
+                                drawRoundRect(handleColor, Offset(mx - edgeHalfL, ct - edgeHalfT), Size(edgeLen, edgeThick), CornerRadius(edgeHalfT), style = Stroke(strokeW))
+                                drawRoundRect(Color.White, Offset(mx - edgeHalfL, cb - edgeHalfT), Size(edgeLen, edgeThick), CornerRadius(edgeHalfT))
+                                drawRoundRect(handleColor, Offset(mx - edgeHalfL, cb - edgeHalfT), Size(edgeLen, edgeThick), CornerRadius(edgeHalfT), style = Stroke(strokeW))
 
                                 // Canva-style Rotate (↻) and Move (✛) white circles matching dp hit targets
                                 val rc = Offset(mx - rotBtnDx, cb + rotBtnDy)
@@ -2019,9 +2036,10 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     val baseFit = min(canvasWidthPx / bmp.width.toFloat(), canvasHeightPx / bmp.height.toFloat()) * 0.93f
                     val dw = bmp.width * baseFit * zoom; val dh = bmp.height * baseFit * zoom
                     val imgT = (canvasHeightPx - dh) * 0.5f + pan.y
+                    val curLine = selectedLine
                     when {
                         selectedPatch != null -> (imgT + selectedPatch.top * dh) to (imgT + selectedPatch.bottom * dh)
-                        selectedLine != null -> (imgT + selectedLine!!.top * dh) to (imgT + selectedLine!!.bottom * dh)
+                        curLine != null -> (imgT + curLine.top * dh) to (imgT + curLine.bottom * dh)
                         else -> null
                     }
                 }
@@ -2063,7 +2081,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                         val pw = selectedPatch.right - selectedPatch.left; val ph = selectedPatch.bottom - selectedPatch.top
                                         val nl = (selectedPatch.left + 0.03f).coerceIn(0f, 1f - pw)
                                         val nt = (selectedPatch.top + 0.03f).coerceIn(0f, 1f - ph)
-                                        val cp = selectedPatch.copy(id = nextPatchId++, left = nl, top = nt, right = nl + pw, bottom = nt + ph, isLineReplace = false)
+                                        val cp = selectedPatch.copy(id = nextPatchId++, left = nl, top = nt, right = nl + pw, bottom = nt + ph, isLineReplace = false, origLineTop = null, origLineLeft = null)
                                         patches.add(cp); selectedId = cp.id; EprintHaptics.tick(view)
                                     }
                                     MiniFloatIcon(Icons.Default.DeleteOutline, Color(0xFFDC2626), "Delete") {
@@ -2180,14 +2198,38 @@ fun PdfEditScreen(onBack: () -> Unit) {
                             selectedColor = selectedPatch.textColor,
                             onPick = { c ->
                                 if (selectedPatch.textColor != c) {
-                                    pushUndo()
                                     updateSelected { it.copy(textColor = c) }
                                 }
                                 EprintHaptics.tick(view)
                             },
-                            onOpenWheel = { colorRevertSnapshot = selectedPatch.textColor; showColorWheelFor = ColorTarget.TEXT },
-                            onDone = { colorRevertSnapshot = null; subPanel = ActiveSubPanel.NONE },
-                            onCancel = { colorRevertSnapshot?.let { old -> updateSelected { it.copy(textColor = old) } }; colorRevertSnapshot = null; subPanel = ActiveSubPanel.NONE }
+                            onOpenWheel = {
+                                if (stripStartState == null) stripStartState = snapshotState()
+                                colorRevertSnapshot = selectedPatch.textColor
+                                showColorWheelFor = ColorTarget.TEXT
+                            },
+                            onDone = {
+                                val before = stripStartState
+                                if (before != null && before != snapshotState()) {
+                                    if (undoStack.size >= 30) undoStack.removeAt(0)
+                                    undoStack.add(before)
+                                    redoStack.clear()
+                                }
+                                stripStartState = null
+                                colorRevertSnapshot = null
+                                subPanel = ActiveSubPanel.NONE
+                            },
+                            onCancel = {
+                                val before = stripStartState
+                                if (before != null) {
+                                    patches.clear(); patches.addAll(before.patches)
+                                    pageBgs.clear(); pageBgs.putAll(before.pageBgs)
+                                } else {
+                                    colorRevertSnapshot?.let { old -> updateSelected { it.copy(textColor = old) } }
+                                }
+                                stripStartState = null
+                                colorRevertSnapshot = null
+                                subPanel = ActiveSubPanel.NONE
+                            }
                         )
                     }
 
@@ -2198,38 +2240,55 @@ fun PdfEditScreen(onBack: () -> Unit) {
                             selectedColor = if (selectedPatch.useBgPatch) selectedPatch.bgColor else null,
                             showBgToggles = true,
                             useBgPatch = selectedPatch.useBgPatch,
-                            onToggleNoPatch = { pushUndo(); updateSelected { it.copy(useBgPatch = !it.useBgPatch) }; EprintHaptics.tick(view) },
+                            onToggleNoPatch = { updateSelected { it.copy(useBgPatch = !it.useBgPatch) }; EprintHaptics.tick(view) },
                             onAutoBg = {
                                 val srcBmp = displayPageBmp ?: return@QuickColorStrip
-                                pushUndo()
                                 val c = sampleSurroundingBgColor(srcBmp, selectedPatch.left, selectedPatch.top, selectedPatch.right, selectedPatch.bottom)
                                 updateSelected { it.copy(bgColor = c, useBgPatch = true) }
                                 EprintNotifier.notifyInfo("BG matched")
                             },
                             onPick = { c ->
                                 if (selectedPatch.bgColor != c || !selectedPatch.useBgPatch) {
-                                    pushUndo()
                                     updateSelected { it.copy(bgColor = c, useBgPatch = true) }
                                 }
                                 EprintHaptics.tick(view)
                             },
                             onOpenWheel = {
+                                if (stripStartState == null) stripStartState = snapshotState()
                                 colorRevertSnapshot = selectedPatch.bgColor
                                 bgUsePatchRevertSnapshot = selectedPatch.useBgPatch
                                 showColorWheelFor = ColorTarget.BG
                             },
-                            onDone = { colorRevertSnapshot = null; bgUsePatchRevertSnapshot = null; subPanel = ActiveSubPanel.NONE },
+                            onDone = {
+                                val before = stripStartState
+                                if (before != null && before != snapshotState()) {
+                                    if (undoStack.size >= 30) undoStack.removeAt(0)
+                                    undoStack.add(before)
+                                    redoStack.clear()
+                                }
+                                stripStartState = null
+                                colorRevertSnapshot = null
+                                bgUsePatchRevertSnapshot = null
+                                subPanel = ActiveSubPanel.NONE
+                            },
                             onCancel = {
-                                val oldCol = colorRevertSnapshot
-                                val oldUse = bgUsePatchRevertSnapshot
-                                if (oldCol != null || oldUse != null) {
-                                    updateSelected { p ->
-                                        p.copy(
-                                            bgColor = oldCol ?: p.bgColor,
-                                            useBgPatch = oldUse ?: p.useBgPatch
-                                        )
+                                val before = stripStartState
+                                if (before != null) {
+                                    patches.clear(); patches.addAll(before.patches)
+                                    pageBgs.clear(); pageBgs.putAll(before.pageBgs)
+                                } else {
+                                    val oldCol = colorRevertSnapshot
+                                    val oldUse = bgUsePatchRevertSnapshot
+                                    if (oldCol != null || oldUse != null) {
+                                        updateSelected { p ->
+                                            p.copy(
+                                                bgColor = oldCol ?: p.bgColor,
+                                                useBgPatch = oldUse ?: p.useBgPatch
+                                            )
+                                        }
                                     }
                                 }
+                                stripStartState = null
                                 colorRevertSnapshot = null
                                 bgUsePatchRevertSnapshot = null
                                 subPanel = ActiveSubPanel.NONE
@@ -2242,10 +2301,10 @@ fun PdfEditScreen(onBack: () -> Unit) {
                             val clamped = newSize.coerceIn(5f, 60f)
                             if (recordUndo) pushUndo()
                             updateSelected { p ->
-                                // Measure actual wrapped multi-line height using StaticLayout & bundled font!
+                                // Expand height automatically when text grows, without squashing a manually resized tall box
                                 val neededH = measureNeededHeightNorm(ctx, p, clamped)
                                 val curH = p.bottom - p.top
-                                val newH = if (clamped > p.fontSizeSp) maxOf(curH, neededH) else minOf(maxOf(neededH, 0.018f), curH)
+                                val newH = maxOf(curH, neededH)
                                 var nt = p.top
                                 var nb = nt + newH
                                 if (nb > 1f) { nb = 1f; nt = (1f - newH).coerceAtLeast(0f) }
@@ -2475,8 +2534,13 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                     subPanel = if (subPanel == ActiveSubPanel.WEIGHT) ActiveSubPanel.NONE else ActiveSubPanel.WEIGHT
                                 }
                                 CanvaToolIcon(Icons.Default.Palette, "Colour", Color(0xFFEC4899), subPanel == ActiveSubPanel.TEXT_COLOR, rainbow = true) {
-                                    colorRevertSnapshot = selectedPatch.textColor
-                                    subPanel = if (subPanel == ActiveSubPanel.TEXT_COLOR) ActiveSubPanel.NONE else ActiveSubPanel.TEXT_COLOR
+                                    if (subPanel == ActiveSubPanel.TEXT_COLOR) {
+                                        stripStartState = null; colorRevertSnapshot = null; subPanel = ActiveSubPanel.NONE
+                                    } else {
+                                        stripStartState = snapshotState()
+                                        colorRevertSnapshot = selectedPatch.textColor
+                                        subPanel = ActiveSubPanel.TEXT_COLOR
+                                    }
                                 }
                                 CanvaToolIcon(Icons.Default.TextFormat, "Format", Color(0xFF8B5CF6), subPanel == ActiveSubPanel.FORMAT) {
                                     subPanel = if (subPanel == ActiveSubPanel.FORMAT) ActiveSubPanel.NONE else ActiveSubPanel.FORMAT
@@ -2491,9 +2555,14 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                     selectedPatch.useBgPatch
                                 ) { pushUndo(); updateSelected { it.copy(useBgPatch = !it.useBgPatch) }; EprintHaptics.tick(view) }
                                 CanvaToolIcon(Icons.Default.FormatColorFill, "BG Color", Color(0xFF0EA5E9), subPanel == ActiveSubPanel.BG_COLOR) {
-                                    colorRevertSnapshot = selectedPatch.bgColor
-                                    bgUsePatchRevertSnapshot = selectedPatch.useBgPatch
-                                    subPanel = if (subPanel == ActiveSubPanel.BG_COLOR) ActiveSubPanel.NONE else ActiveSubPanel.BG_COLOR
+                                    if (subPanel == ActiveSubPanel.BG_COLOR) {
+                                        stripStartState = null; colorRevertSnapshot = null; bgUsePatchRevertSnapshot = null; subPanel = ActiveSubPanel.NONE
+                                    } else {
+                                        stripStartState = snapshotState()
+                                        colorRevertSnapshot = selectedPatch.bgColor
+                                        bgUsePatchRevertSnapshot = selectedPatch.useBgPatch
+                                        subPanel = ActiveSubPanel.BG_COLOR
+                                    }
                                 }
                                 CanvaToolIcon(Icons.Default.OpenWith, "Nudge", Color(0xFF10B981), subPanel == ActiveSubPanel.NUDGE) {
                                     subPanel = if (subPanel == ActiveSubPanel.NUDGE) ActiveSubPanel.NONE else ActiveSubPanel.NUDGE
@@ -2506,7 +2575,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                                     val pw = selectedPatch.right - selectedPatch.left; val ph = selectedPatch.bottom - selectedPatch.top
                                     val nl = (selectedPatch.left + 0.03f).coerceIn(0f, 1f - pw)
                                     val nt = (selectedPatch.top + 0.03f).coerceIn(0f, 1f - ph)
-                                    val cp = selectedPatch.copy(id = nextPatchId++, left = nl, top = nt, right = nl + pw, bottom = nt + ph, isLineReplace = false)
+                                    val cp = selectedPatch.copy(id = nextPatchId++, left = nl, top = nt, right = nl + pw, bottom = nt + ph, isLineReplace = false, origLineTop = null, origLineLeft = null)
                                     patches.add(cp); selectedId = cp.id; EprintHaptics.tick(view)
                                 }
                                 CanvaToolIcon(Icons.Default.DeleteOutline, "Delete", Color(0xFFDC2626), false) {
@@ -2557,7 +2626,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
     val lineBeingEdited = editingLineForDialog
     if (showTextEditor && (selectedPatch != null || lineBeingEdited != null)) {
         val initialTxt = lineBeingEdited?.text ?: selectedPatch?.text.orEmpty()
-        val key = lineBeingEdited?.let { "line_${it.left}_${it.top}" } ?: "patch_${selectedPatch?.id}"
+        val key = lineBeingEdited?.let { "line_${it.pageIndex}_${it.left}_${it.top}" } ?: "patch_${selectedPatch?.id}"
         var txt by remember(key) { mutableStateOf(initialTxt) }
         var caseMode by remember(key) { mutableIntStateOf(0) }
         Dialog(
@@ -2668,6 +2737,9 @@ fun PdfEditScreen(onBack: () -> Unit) {
             initialColor = initial,
             onDismiss = { showColorWheelFor = null },
             onEyedropper = {
+                stripStartState = null
+                colorRevertSnapshot = null
+                bgUsePatchRevertSnapshot = null
                 showColorWheelFor = null
                 subPanel = ActiveSubPanel.NONE
                 eyedropperTarget = wheelTarget
@@ -2675,8 +2747,28 @@ fun PdfEditScreen(onBack: () -> Unit) {
             },
             onConfirm = { picked ->
                 when (wheelTarget) {
-                    ColorTarget.TEXT -> { pushUndo(); updateSelected { it.copy(textColor = picked) } }
-                    ColorTarget.BG -> { pushUndo(); updateSelected { it.copy(bgColor = picked, useBgPatch = true) } }
+                    ColorTarget.TEXT -> {
+                        val before = stripStartState ?: snapshotState()
+                        updateSelected { it.copy(textColor = picked) }
+                        if (before != snapshotState()) {
+                            if (undoStack.size >= 30) undoStack.removeAt(0)
+                            undoStack.add(before)
+                            redoStack.clear()
+                        }
+                        stripStartState = null
+                        subPanel = ActiveSubPanel.NONE
+                    }
+                    ColorTarget.BG -> {
+                        val before = stripStartState ?: snapshotState()
+                        updateSelected { it.copy(bgColor = picked, useBgPatch = true) }
+                        if (before != snapshotState()) {
+                            if (undoStack.size >= 30) undoStack.removeAt(0)
+                            undoStack.add(before)
+                            redoStack.clear()
+                        }
+                        stripStartState = null
+                        subPanel = ActiveSubPanel.NONE
+                    }
                     ColorTarget.PAGE -> setPageBgWithSync(if (picked == AndroidColor.WHITE) PageBgStyle.None else PageBgStyle.Solid(picked))
                 }
                 colorRevertSnapshot = null; bgUsePatchRevertSnapshot = null; showColorWheelFor = null; EprintHaptics.confirm(view)
