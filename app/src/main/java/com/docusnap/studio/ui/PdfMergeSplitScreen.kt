@@ -182,12 +182,16 @@ private fun renderMergePreviewPages(entries: List<PdfEntry>, maxTotalPages: Int 
             PdfRenderer(pfd).use { r ->
                 for (pIdx in 0 until r.pageCount) {
                     if (out.size >= maxTotalPages || usedBytes >= maxBytes) break
+                    var hitLimit = false
                     r.openPage(pIdx).use { p ->
                         val ratio = maxSide.toFloat() / max(p.width, p.height).toFloat().coerceAtLeast(1f)
                         val tw = (p.width * ratio).roundToInt().coerceAtLeast(200)
                         val th = (p.height * ratio).roundToInt().coerceAtLeast(200)
                         val estBytes = tw.toLong() * th.toLong() * 4L
-                        if (usedBytes + estBytes > maxBytes && out.isNotEmpty()) break
+                        if (usedBytes + estBytes > maxBytes && out.isNotEmpty()) {
+                            hitLimit = true
+                            return@use
+                        }
                         val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
                         AndroidCanvas(bmp).drawColor(AndroidColor.WHITE)
                         p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
@@ -195,6 +199,7 @@ private fun renderMergePreviewPages(entries: List<PdfEntry>, maxTotalPages: Int 
                         val lbl = if (r.pageCount > 1) "PDF #${dIdx + 1} • P${pIdx + 1}/${r.pageCount}" else "PDF #${dIdx + 1}"
                         out.add(MergePreviewPage(dIdx + 1, entry.name, lbl, bmp))
                     }
+                    if (hitLimit) break
                 }
             }
         } catch (_: OutOfMemoryError) {
