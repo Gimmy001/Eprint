@@ -344,7 +344,7 @@ fun HomeScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     items(recentTools, key = { "rec_${it.id}" }) { tool ->
-                                        val vis = toolVisuals[tool.id]!!
+                                        val vis = toolVisuals[tool.id] ?: return@items
                                         Surface(
                                             shape = RoundedCornerShape(14.dp),
                                             color = cardBg,
@@ -437,7 +437,7 @@ private fun ToolCardRow(
 ) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         pair.forEach { tool ->
-            val vis = toolVisuals[tool.id]!!
+            val vis = toolVisuals[tool.id] ?: return@forEach
             Surface(
                 modifier = Modifier
                     .weight(1f)

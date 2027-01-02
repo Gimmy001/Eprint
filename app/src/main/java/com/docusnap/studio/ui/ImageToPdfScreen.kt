@@ -231,10 +231,16 @@ fun ImageToPdfScreen(onBack: () -> Unit) {
                     EprintHaptics.confirm(view)
                     EprintNotifier.notifyPdfSaved(savedUri = uri)
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Save failed")
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Save failed", "सेव नहीं हुआ"))
                 }
             }
         }
@@ -254,10 +260,16 @@ fun ImageToPdfScreen(onBack: () -> Unit) {
                     EprintHaptics.confirm(view)
                     EprintShareHelper.shareCacheFile(ctx, file, "application/pdf", "Share PDF")
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Share failed")
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Share failed", "शेयर नहीं हुआ"))
                 }
             }
         }

@@ -2,7 +2,6 @@ package com.docusnap.studio.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -159,10 +158,16 @@ fun KbResizerScreen(onBack: () -> Unit) {
                     isBusy = false
                     EprintNotifier.notifyImageSaved(savedUri = uri, mime = res.format.mime)
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Save failed")
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Save failed", "सेव नहीं हुआ"))
                 }
             }
         }
@@ -197,8 +202,8 @@ fun KbResizerScreen(onBack: () -> Unit) {
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(EprintLang.t("Photo Resizer & Compress", "फ़ोटो रीसाइज़र व कंप्रेस"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
-                if (originalBmp != null && compressed != null) {
-                    val res = compressed!!
+                val res = compressed
+                if (originalBmp != null && res != null) {
                     Text(
                         "${res.width}×${res.height} px • Q${res.qualityUsed}% • ${res.dpi} DPI",
                         color = Color(0xFF2DD4BF),

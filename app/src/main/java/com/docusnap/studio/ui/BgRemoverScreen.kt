@@ -2,7 +2,6 @@ package com.docusnap.studio.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -259,9 +258,15 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                         renderVersion++
                         isProcessing = false
                     }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) {
+                        EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                        isProcessing = false
+                    }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
-                        EprintNotifier.notifyError("Cannot open image")
+                        EprintNotifier.notifyError(EprintLang.t("Cannot open image", "फ़ोटो खुल नहीं सकी"))
                         isProcessing = false
                     }
                 }
@@ -284,10 +289,16 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                     isProcessing = false
                     EprintNotifier.notifyImageSaved(savedUri = uri, mime = mime)
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    isProcessing = false
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     isProcessing = false
-                    EprintNotifier.notifyError("Save failed")
+                    EprintNotifier.notifyError(EprintLang.t("Save failed", "सेव नहीं हुआ"))
                 }
             }
         }
@@ -691,9 +702,11 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                                             if (movedEnough) {
                                                 when (mode) {
                                                     BgMode.MANUAL, BgMode.REPAIR -> {
-                                                        BgRemoverEngine.drawSegment(work, lastBmp.x, lastBmp.y, curBmp.x, curBmp.y, activePaint!!)
-                                                        didEdit = true
-                                                        renderVersion++
+                                                        activePaint?.let { p ->
+                                                            BgRemoverEngine.drawSegment(work, lastBmp.x, lastBmp.y, curBmp.x, curBmp.y, p)
+                                                            didEdit = true
+                                                            renderVersion++
+                                                        }
                                                     }
                                                     BgMode.MAGIC -> {
                                                         if (BgRemoverEngine.magicEraseAlongLine(work, lastBmp.x, lastBmp.y, curBmp.x, curBmp.y, magicBmpRad, magicThreshold)) {
@@ -714,9 +727,11 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                                 if (!didPinch && !didEdit) {
                                     when (mode) {
                                         BgMode.MANUAL, BgMode.REPAIR -> {
-                                            BgRemoverEngine.drawSegment(work, lastBmp.x, lastBmp.y, lastBmp.x, lastBmp.y, activePaint!!)
-                                            didEdit = true
-                                            renderVersion++
+                                            activePaint?.let { p ->
+                                                BgRemoverEngine.drawSegment(work, lastBmp.x, lastBmp.y, lastBmp.x, lastBmp.y, p)
+                                                didEdit = true
+                                                renderVersion++
+                                            }
                                         }
                                         BgMode.MAGIC -> {
                                             if (BgRemoverEngine.magicEraseAlongLine(work, lastBmp.x, lastBmp.y, lastBmp.x, lastBmp.y, magicBmpRad, magicThreshold)) {

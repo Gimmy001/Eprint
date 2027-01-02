@@ -6,7 +6,6 @@ import android.graphics.Color as AndroidColor
 import android.graphics.Paint as AndroidPaint
 import android.graphics.RectF as AndroidRectF
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -287,9 +286,15 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                     resetForNewPhoto(bmp)
                     isProcessing = false
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                    isProcessing = false
+                }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
-                    EprintNotifier.notifyError("Cannot open image")
+                    EprintNotifier.notifyError(EprintLang.t("Cannot open image", "फ़ोटो खुल नहीं सकी"))
                     isProcessing = false
                 }
             }
@@ -523,10 +528,16 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                         EprintNotifier.notifyInfo("Saved at ${res.actualDpi} DPI (use PDF for max)")
                     }
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isProcessing = false
-                    EprintNotifier.notifyError("Save JPG failed")
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isProcessing = false
+                    EprintNotifier.notifyError(EprintLang.t("Save JPG failed", "JPG सेव नहीं हुई"))
                 }
             }
         }
@@ -546,10 +557,16 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                     isProcessing = false
                     EprintNotifier.notifyPdfSaved(savedUri = res.savedUri)
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isProcessing = false
-                    EprintNotifier.notifyError("Save PDF failed")
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isProcessing = false
+                    EprintNotifier.notifyError(EprintLang.t("Save PDF failed", "PDF सेव नहीं हुई"))
                 }
             }
         }
@@ -754,7 +771,8 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                 .background(Color(0xFF0E1B22)),
             contentAlignment = Alignment.Center
         ) {
-            if (originalPhoto == null) {
+            val origSafe = originalPhoto
+            if (origSafe == null) {
                 // Clean Entry Screen
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -810,7 +828,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                 when (step) {
                     // STEP 1: BG + Smooth + Stroke + Enhance Preview
                     PassportStep.EDIT -> {
-                        val display = enhancedFg ?: smoothedFg ?: originalPhoto!!
+                        val display = enhancedFg ?: smoothedFg ?: origSafe
                         Canvas(modifier = Modifier.fillMaxSize().padding(14.dp)) {
                             val fit = min(size.width / display.width.toFloat(), size.height / display.height.toFloat())
                             val dw = display.width * fit
@@ -860,7 +878,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
 
                     // STEP 2: Interactive Crop Canvas (Thick white handles + 2-finger pinch-zoom & pan!)
                     PassportStep.CROP -> {
-                        val display = enhancedFg ?: smoothedFg ?: originalPhoto!!
+                        val display = enhancedFg ?: smoothedFg ?: origSafe
                         val handleGrabPx = with(density) { 28.dp.toPx() }
                         val bracketLenPx = with(density) { 22.dp.toPx() }
                         val lineThickPx = with(density) { 2.8.dp.toPx() }

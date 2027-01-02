@@ -3,7 +3,6 @@ package com.docusnap.studio.ui
 import android.graphics.Bitmap
 import android.graphics.Paint
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -206,6 +205,8 @@ fun MultiCardScreen(onBack: () -> Unit) {
                 }
             } catch (_: PdfPasswordRequiredException) {
                 withContext(Dispatchers.Main) {
+                    val prev = lockedPdfFile
+                    if (prev != null && prev != file) try { prev.delete() } catch (_: Exception) {}
                     isBusy = false
                     lockedPdfFile = file
                     passwordError = null
@@ -214,14 +215,25 @@ fun MultiCardScreen(onBack: () -> Unit) {
             } catch (_: PdfWrongPasswordException) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    passwordError = "Wrong password — please try again."
+                    passwordError = EprintLang.t("Wrong password — please try again.", "गलत पासवर्ड — फिर प्रयास करें।")
                     showPasswordDialog = true
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                try { file.delete() } catch (_: Exception) {}
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     showPasswordDialog = false
-                    EprintNotifier.notifyError("Cannot open PDF")
+                    lockedPdfFile = null
+                    EprintNotifier.notifyError(EprintLang.t("PDF too large for memory", "PDF मेमोरी के लिए बहुत बड़ी है"))
+                }
+            } catch (_: Exception) {
+                try { file.delete() } catch (_: Exception) {}
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    showPasswordDialog = false
+                    lockedPdfFile = null
+                    EprintNotifier.notifyError(EprintLang.t("Cannot open PDF", "PDF खुल नहीं सकी"))
                 }
             }
         }
@@ -235,10 +247,16 @@ fun MultiCardScreen(onBack: () -> Unit) {
                 try {
                     val tmp = PdfCardSlicerEngine.copyUriToTempPdf(ctx, uri, "multi")
                     slicePdfAuto(tmp, pendingPdfType, null)
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) {
+                        isBusy = false
+                        EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                    }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
                         isBusy = false
-                        EprintNotifier.notifyError("Cannot open PDF")
+                        EprintNotifier.notifyError(EprintLang.t("Cannot open PDF", "PDF खुल नहीं सकी"))
                     }
                 }
             }
@@ -299,10 +317,16 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     EprintHaptics.confirm(view)
                     EprintNotifier.notifyImageSaved(savedUri = uri, mime = "image/jpeg")
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Save failed")
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Save failed", "सेव नहीं हुआ"))
                 }
             }
         }
@@ -322,10 +346,16 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     EprintHaptics.confirm(view)
                     EprintNotifier.notifyPdfSaved(savedUri = uri)
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Save failed")
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Save failed", "सेव नहीं हुआ"))
                 }
             }
         }
@@ -346,10 +376,16 @@ fun MultiCardScreen(onBack: () -> Unit) {
                         EprintShareHelper.shareCacheFile(ctx, file, "application/pdf", "Share A4 PDF")
                     }
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Share failed")
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Share failed", "शेयर नहीं हुआ"))
                 }
             }
         }
@@ -1221,6 +1257,8 @@ fun MultiCardScreen(onBack: () -> Unit) {
             SlicerCardType.VOTER -> "Enter PDF password"
         }
         val cancelPw = {
+            try { lockedPdfFile?.delete() } catch (_: Exception) {}
+            lockedPdfFile = null
             showPasswordDialog = false
             passwordInput = ""
             passwordError = null

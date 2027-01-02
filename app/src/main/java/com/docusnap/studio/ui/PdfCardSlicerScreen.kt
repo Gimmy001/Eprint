@@ -2,7 +2,6 @@ package com.docusnap.studio.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -157,13 +156,19 @@ fun PdfCardSlicerScreen(
             } catch (_: PdfWrongPasswordException) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    passwordError = "Wrong password — please check and try again."
+                    passwordError = EprintLang.t("Wrong password — please check and try again.", "गलत पासवर्ड — फिर से जाँचकर प्रयास करें।")
                     showPasswordDialog = true
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Cannot open PDF")
+                    EprintNotifier.notifyError(EprintLang.t("PDF too large for memory", "PDF मेमोरी के लिए बहुत बड़ी है"))
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Cannot open PDF", "PDF खुल नहीं सकी"))
                 }
             }
         }
@@ -181,9 +186,15 @@ fun PdfCardSlicerScreen(
                     applyLoadedPage(res)
                     isBusy = false
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                    isBusy = false
+                }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
-                    EprintNotifier.notifyError("Cannot load page")
+                    EprintNotifier.notifyError(EprintLang.t("Cannot load page", "पेज लोड नहीं हुआ"))
                     isBusy = false
                 }
             }
@@ -239,13 +250,21 @@ fun PdfCardSlicerScreen(
                 try {
                     val temp = PdfCardSlicerEngine.copyUriToTempPdf(ctx, uri, cardType.id)
                     withContext(Dispatchers.Main) {
+                        val prevSrc = sourceFile
+                        if (prevSrc != null && prevSrc != temp) try { prevSrc.delete() } catch (_: Exception) {}
                         sourceFile = temp
                         loadPdf(temp, cardType.defaultPageIndex, null)
+                    }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) {
+                        isBusy = false
+                        EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
                     }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
                         isBusy = false
-                        EprintNotifier.notifyError("Cannot open PDF")
+                        EprintNotifier.notifyError(EprintLang.t("Cannot open PDF", "PDF खुल नहीं सकी"))
                     }
                 }
             }
@@ -260,6 +279,8 @@ fun PdfCardSlicerScreen(
                 try {
                     val bmp = loadBitmap(ctx, uri, 2600)
                     withContext(Dispatchers.Main) {
+                        try { sourceFile?.delete() } catch (_: Exception) {}
+                        try { unlockedFile?.delete() } catch (_: Exception) {}
                         sourceFile = null
                         unlockedFile = null
                         pageBmp = bmp
@@ -273,10 +294,16 @@ fun PdfCardSlicerScreen(
                         pan = Offset.Zero
                         isBusy = false
                     }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) {
+                        isBusy = false
+                        EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                    }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
                         isBusy = false
-                        EprintNotifier.notifyError("Cannot open image")
+                        EprintNotifier.notifyError(EprintLang.t("Cannot open image", "फ़ोटो खुल नहीं सकी"))
                     }
                 }
             }
@@ -803,16 +830,23 @@ fun PdfCardSlicerScreen(
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (passwordError != null) {
-                        Text(passwordError!!, color = Color(0xFFFCA5A5), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    passwordError?.let {
+                        Text(it, color = Color(0xFFFCA5A5), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
-                            onClick = { showPasswordDialog = false },
+                            onClick = {
+                                if (unlockedFile == null) {
+                                    try { sourceFile?.delete() } catch (_: Exception) {}
+                                    sourceFile = null
+                                }
+                                showPasswordDialog = false
+                                passwordError = null
+                            },
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Cancel", color = Color(0xFFCBD5E1))
+                            Text(EprintLang.t("Cancel", "रद्द करें"), color = Color(0xFFCBD5E1))
                         }
                         Button(
                             onClick = {

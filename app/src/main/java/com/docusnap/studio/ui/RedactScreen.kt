@@ -3,7 +3,6 @@ package com.docusnap.studio.ui
 import android.graphics.Bitmap
 import android.graphics.RectF
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -163,13 +162,19 @@ fun RedactScreen(onBack: () -> Unit) {
             } catch (_: PdfWrongPasswordException) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    passwordError = "Wrong password — please check and try again."
+                    passwordError = EprintLang.t("Wrong password — please check and try again.", "गलत पासवर्ड — फिर से जाँचकर प्रयास करें।")
                     showPasswordDialog = true
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Cannot open PDF")
+                    EprintNotifier.notifyError(EprintLang.t("PDF too large for memory", "PDF मेमोरी के लिए बहुत बड़ी है"))
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Cannot open PDF", "PDF खुल नहीं सकी"))
                 }
             }
         }
@@ -187,9 +192,15 @@ fun RedactScreen(onBack: () -> Unit) {
                     applyLoadedPage(res)
                     isBusy = false
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                    isBusy = false
+                }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
-                    EprintNotifier.notifyError("Cannot load page")
+                    EprintNotifier.notifyError(EprintLang.t("Cannot load page", "पेज लोड नहीं हुआ"))
                     isBusy = false
                 }
             }
@@ -244,10 +255,16 @@ fun RedactScreen(onBack: () -> Unit) {
                     isBusy = false
                     EprintNotifier.notifySaved(isPdf = asPdf, savedUri = savedUri)
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Save failed")
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Save failed", "सेव नहीं हुआ"))
                 }
             }
         }
@@ -269,10 +286,16 @@ fun RedactScreen(onBack: () -> Unit) {
                     isBusy = false
                     EprintShareHelper.shareCacheFile(ctx, outFile, "image/jpeg", "Share Safe Document")
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Share failed")
+                    EprintNotifier.notifyError(EprintLang.t("Share failed", "शेयर नहीं हुआ"))
                 }
             }
         }
@@ -287,14 +310,22 @@ fun RedactScreen(onBack: () -> Unit) {
                     val pickedName = PdfToolHelper.queryName(ctx, uri, "Document.pdf")
                     val temp = PdfCardSlicerEngine.copyUriToTempPdf(ctx, uri, "redact")
                     withContext(Dispatchers.Main) {
+                        val prevSrc = sourceFile
+                        if (prevSrc != null && prevSrc != temp) try { prevSrc.delete() } catch (_: Exception) {}
                         sourceFileName = pickedName
                         sourceFile = temp
                         loadPdf(temp, 0, null)
                     }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) {
+                        isBusy = false
+                        EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                    }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
                         isBusy = false
-                        EprintNotifier.notifyError("Cannot open PDF")
+                        EprintNotifier.notifyError(EprintLang.t("Cannot open PDF", "PDF खुल नहीं सकी"))
                     }
                 }
             }
@@ -310,6 +341,8 @@ fun RedactScreen(onBack: () -> Unit) {
                     val pickedName = PdfToolHelper.queryName(ctx, uri, "Document")
                     val bmp = loadBitmap(ctx, uri, 3508)
                     withContext(Dispatchers.Main) {
+                        try { sourceFile?.delete() } catch (_: Exception) {}
+                        try { unlockedFile?.delete() } catch (_: Exception) {}
                         sourceFileName = pickedName
                         sourceFile = null
                         unlockedFile = null
@@ -324,10 +357,16 @@ fun RedactScreen(onBack: () -> Unit) {
                         pan = Offset.Zero
                         isBusy = false
                     }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) {
+                        isBusy = false
+                        EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                    }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
                         isBusy = false
-                        EprintNotifier.notifyError("Cannot open image")
+                        EprintNotifier.notifyError(EprintLang.t("Cannot open image", "फ़ोटो खुल नहीं सकी"))
                     }
                 }
             }
@@ -1041,15 +1080,22 @@ fun RedactScreen(onBack: () -> Unit) {
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (passwordError != null) {
-                        Text(passwordError!!, color = Color(0xFFFCA5A5), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    passwordError?.let {
+                        Text(it, color = Color(0xFFFCA5A5), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
-                            onClick = { showPasswordDialog = false },
+                            onClick = {
+                                if (unlockedFile == null) {
+                                    try { sourceFile?.delete() } catch (_: Exception) {}
+                                    sourceFile = null
+                                }
+                                showPasswordDialog = false
+                                passwordError = null
+                            },
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f)
-                        ) { Text("Cancel", color = Color(0xFFCBD5E1)) }
+                        ) { Text(EprintLang.t("Cancel", "रद्द करें"), color = Color(0xFFCBD5E1)) }
                         Button(
                             onClick = {
                                 val f = sourceFile ?: return@Button

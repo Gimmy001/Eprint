@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.OpenableColumns
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
@@ -168,10 +167,12 @@ private fun renderFirstPageThumb(file: File, maxSide: Int = 220): Bitmap? {
     }
 }
 
-private fun renderMergePreviewPages(entries: List<PdfEntry>, maxTotalPages: Int = 40, maxSide: Int = 1280): List<MergePreviewPage> {
+private fun renderMergePreviewPages(entries: List<PdfEntry>, maxTotalPages: Int = 40, maxSide: Int = 960): List<MergePreviewPage> {
     val out = mutableListOf<MergePreviewPage>()
+    val maxBytes = 48L * 1024L * 1024L
+    var usedBytes = 0L
     entries.forEachIndexed { dIdx, entry ->
-        if (out.size >= maxTotalPages) return out
+        if (out.size >= maxTotalPages || usedBytes >= maxBytes) return out
         val pfd = try {
             ParcelFileDescriptor.open(entry.file, ParcelFileDescriptor.MODE_READ_ONLY)
         } catch (_: Exception) {
@@ -180,19 +181,25 @@ private fun renderMergePreviewPages(entries: List<PdfEntry>, maxTotalPages: Int 
         try {
             PdfRenderer(pfd).use { r ->
                 for (pIdx in 0 until r.pageCount) {
-                    if (out.size >= maxTotalPages) break
+                    if (out.size >= maxTotalPages || usedBytes >= maxBytes) break
                     r.openPage(pIdx).use { p ->
                         val ratio = maxSide.toFloat() / max(p.width, p.height).toFloat().coerceAtLeast(1f)
                         val tw = (p.width * ratio).roundToInt().coerceAtLeast(200)
                         val th = (p.height * ratio).roundToInt().coerceAtLeast(200)
+                        val estBytes = tw.toLong() * th.toLong() * 4L
+                        if (usedBytes + estBytes > maxBytes && out.isNotEmpty()) break
                         val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
                         AndroidCanvas(bmp).drawColor(AndroidColor.WHITE)
                         p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        usedBytes += estBytes
                         val lbl = if (r.pageCount > 1) "PDF #${dIdx + 1} • P${pIdx + 1}/${r.pageCount}" else "PDF #${dIdx + 1}"
                         out.add(MergePreviewPage(dIdx + 1, entry.name, lbl, bmp))
                     }
                 }
             }
+        } catch (_: OutOfMemoryError) {
+            System.gc()
+            return out
         } catch (_: Exception) {
         } finally {
             pfd.close()
@@ -314,16 +321,27 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                 }
             } catch (_: PdfPasswordRequiredException) {
                 withContext(Dispatchers.Main) {
+                    val prev = lockedFile
+                    if (prev != null && prev != file) try { prev.delete() } catch (_: Exception) {}
                     isBusy = false; lockedFile = file; lockedName = name; pwInput = ""; pwError = null; showPwDialog = true
                 }
             } catch (_: PdfWrongPasswordException) {
                 withContext(Dispatchers.Main) {
-                    isBusy = false; pwError = "Wrong password — try again."; showPwDialog = true
+                    isBusy = false; pwError = EprintLang.t("Wrong password — try again.", "गलत पासवर्ड — फिर प्रयास करें।"); showPwDialog = true
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                try { file.delete() } catch (_: Exception) {}
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false; showPwDialog = false; pwInput = ""; lockedFile = null
-                    EprintNotifier.notifyError("Cannot read PDF")
+                    EprintNotifier.notifyError(EprintLang.t("PDF too large for memory", "PDF मेमोरी के लिए बहुत बड़ी है"))
+                    if (fromQueue || pendingMergeQueue.isNotEmpty()) processNextQueuedMerge()
+                }
+            } catch (_: Exception) {
+                try { file.delete() } catch (_: Exception) {}
+                withContext(Dispatchers.Main) {
+                    isBusy = false; showPwDialog = false; pwInput = ""; lockedFile = null
+                    EprintNotifier.notifyError(EprintLang.t("Cannot read PDF", "PDF पढ़ी नहीं जा सकी"))
                     if (fromQueue || pendingMergeQueue.isNotEmpty()) processNextQueuedMerge()
                 }
             }
@@ -421,24 +439,34 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
         isBusy = true
         busyText = if (mode == PdfCombineMode.MERGE) "Merging PDFs (lossless)..." else "Extracting ${selectedPages.size} page(s)..."
         scope.launch(Dispatchers.IO) {
+            var cached: File? = null
             try {
-                val cached = buildOutputPdfToCache()
+                val ready = buildOutputPdfToCache()
+                cached = ready
                 val label = if (mode == PdfCombineMode.MERGE) {
                     PdfToolHelper.buildCleanOutputName(mergeList.firstOrNull()?.name, "Merged", "pdf")
                 } else {
                     PdfToolHelper.buildCleanOutputName(splitName, "Split", "pdf")
                 }
-                val uri = savePdfFileToDownloads(ctx, cached, label)
+                val uri = savePdfFileToDownloads(ctx, ready, label)
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
                     EprintNotifier.notifyPdfSaved(savedUri = uri)
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Export failed")
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
                 }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Export failed", "सेव नहीं हुआ"))
+                }
+            } finally {
+                try { cached?.delete() } catch (_: Exception) {}
             }
         }
     }
@@ -448,17 +476,27 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
         isBusy = true
         busyText = "Preparing PDF..."
         scope.launch(Dispatchers.IO) {
+            var cached: File? = null
             try {
-                val cached = buildOutputPdfToCache()
+                val ready = buildOutputPdfToCache()
+                cached = ready
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
-                    EprintShareHelper.shareCacheFile(ctx, cached, "application/pdf", "Share PDF")
+                    EprintShareHelper.shareCacheFile(ctx, ready, "application/pdf", "Share PDF")
                 }
-            } catch (e: Exception) {
+            } catch (_: OutOfMemoryError) {
+                try { cached?.delete() } catch (_: Exception) {}
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Share failed")
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
+            } catch (_: Exception) {
+                try { cached?.delete() } catch (_: Exception) {}
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Share failed", "शेयर नहीं हुआ"))
                 }
             }
         }
@@ -980,6 +1018,7 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
     if (showPwDialog && lockedFile != null) {
         var showPw by remember { mutableStateOf(false) }
         val cancelPw = {
+            try { lockedFile?.delete() } catch (_: Exception) {}
             showPwDialog = false
             pwInput = ""
             pwError = null

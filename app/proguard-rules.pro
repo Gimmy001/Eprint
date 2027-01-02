@@ -14,6 +14,7 @@
 -keep class com.tom_roush.pdfbox.** { *; }
 -keep class com.tom_roush.harmony.** { *; }
 -keep class com.tom_roush.fontbox.** { *; }
+-keep class org.bouncycastle.** { *; }
 
 # Keep ML Kit & GMS entry points
 -keep class com.google.mlkit.** { *; }

@@ -580,10 +580,16 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                     a4PreviewBmp = sheet
                     showA4Preview = true
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Preview failed")
+                    EprintNotifier.notifyError(EprintLang.t("Preview failed", "प्रीव्यू नहीं बना"))
                 }
             }
         }
@@ -605,10 +611,16 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                     EprintHaptics.confirm(view)
                     EprintNotifier.notifyImageSaved(savedUri = uri, mime = "image/jpeg")
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Save failed")
+                    EprintNotifier.notifyError(EprintLang.t("Save failed", "सेव नहीं हुआ"))
                 }
             }
         }
@@ -629,10 +641,16 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                     EprintHaptics.confirm(view)
                     EprintShareHelper.shareCacheFile(ctx, file, "image/jpeg", "Share Cropped Photo")
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Share failed")
+                    EprintNotifier.notifyError(EprintLang.t("Share failed", "शेयर नहीं हुआ"))
                 }
             }
         }
@@ -1127,8 +1145,8 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
     }
 
     // Full-Screen A4 Paper Preview Dialog (2-finger pinch-zoom + Margin toggle + Save JPG / PDF / Print)
-    if (showA4Preview && a4PreviewBmp != null) {
-        val pvBmp = a4PreviewBmp!!
+    val pvBmp = a4PreviewBmp
+    if (showA4Preview && pvBmp != null) {
         var pvZoom by remember { mutableFloatStateOf(1f) }
         var pvPan by remember { mutableStateOf(Offset.Zero) }
         val closeA4Preview = {
