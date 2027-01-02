@@ -155,7 +155,8 @@ private fun saveImagesPdf(
     margin: PdfMarginOpt,
     highQuality: Boolean
 ): Uri {
-    val name = "Image_to_PDF_${items.size}p_${System.currentTimeMillis()}.pdf"
+    val firstOrigName = items.firstOrNull()?.uri?.let { PdfToolHelper.queryName(ctx, it, "Image") }
+    val name = PdfToolHelper.buildCleanOutputName(firstOrigName, "to_PDF", "pdf", fallbackBase = "Image")
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, name)
         put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")

@@ -134,7 +134,6 @@ fun PdfToImagesScreen(onBack: () -> Unit) {
             try {
                 var lastUri: Uri? = null
                 var lowestDpi = reqDpi
-                val ts = System.currentTimeMillis()
                 pages.forEachIndexed { idx, pIdx ->
                     withContext(Dispatchers.Main) { busyLabel = "Rendering ${idx + 1}/${pages.size} (${reqDpi} DPI)..." }
                     val res = PdfToolHelper.renderPageAtDpi(src, pIdx, reqDpi) ?: return@forEachIndexed
@@ -152,10 +151,11 @@ fun PdfToImagesScreen(onBack: () -> Unit) {
                     bmp.recycle()
                     val ext = if (isPng) "png" else "jpg"
                     val mime = if (isPng) "image/png" else "image/jpeg"
+                    val outName = PdfToolHelper.buildCleanOutputName(fileName, "P${pIdx + 1}", ext)
                     lastUri = PdfToolHelper.saveImageBytesToGallery(
                         ctx,
                         bytes,
-                        "PDF_Page_P${pIdx + 1}_${actualDpi}dpi_${ts}.$ext",
+                        outName,
                         mime
                     )
                 }
@@ -390,7 +390,7 @@ fun PdfToImagesScreen(onBack: () -> Unit) {
             fileName = fileName,
             passwordError = unlockError,
             isBusy = isBusy,
-            onDismiss = { showUnlockDialog = false; unlockError = null; lockedTempFile = null },
+            onDismiss = { try { lockedTempFile?.delete() } catch (_: Exception) {}; showUnlockDialog = false; unlockError = null; lockedTempFile = null },
             onUnlock = { pw -> lockedTempFile?.let { ingest(it, fileName, pw) } }
         )
     }

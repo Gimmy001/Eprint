@@ -424,9 +424,9 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
             try {
                 val cached = buildOutputPdfToCache()
                 val label = if (mode == PdfCombineMode.MERGE) {
-                    "Merged_PDF_${mergeList.size}files_${System.currentTimeMillis()}.pdf"
+                    PdfToolHelper.buildCleanOutputName(mergeList.firstOrNull()?.name, "Merged", "pdf")
                 } else {
-                    "Split_PDF_${selectedPages.size}p_${System.currentTimeMillis()}.pdf"
+                    PdfToolHelper.buildCleanOutputName(splitName, "Split", "pdf")
                 }
                 val uri = savePdfFileToDownloads(ctx, cached, label)
                 withContext(Dispatchers.Main) {

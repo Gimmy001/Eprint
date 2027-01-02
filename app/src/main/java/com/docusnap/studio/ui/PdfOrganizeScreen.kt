@@ -150,7 +150,8 @@ fun PdfOrganizeScreen(onBack: () -> Unit) {
         scope.launch(Dispatchers.IO) {
             try {
                 val out = buildOrganizedPdfToCache()
-                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, "Organized_PDF_${pages.size}p_${System.currentTimeMillis()}.pdf")
+                val outName = PdfToolHelper.buildCleanOutputName(fileName, "Organized", "pdf")
+                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, outName)
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
@@ -361,7 +362,7 @@ fun PdfOrganizeScreen(onBack: () -> Unit) {
             fileName = fileName,
             passwordError = unlockError,
             isBusy = isBusy,
-            onDismiss = { showUnlockDialog = false; unlockError = null; lockedTempFile = null },
+            onDismiss = { try { lockedTempFile?.delete() } catch (_: Exception) {}; showUnlockDialog = false; unlockError = null; lockedTempFile = null },
             onUnlock = { pw -> lockedTempFile?.let { ingest(it, fileName, pw) } }
         )
     }

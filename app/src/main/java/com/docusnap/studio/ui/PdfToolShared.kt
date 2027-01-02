@@ -57,6 +57,37 @@ internal object PdfToolHelper {
         }
     }
 
+    /**
+     * Builds a clean user-friendly filename keeping the original base name and appending
+     * `_<toolSuffix>` right before the extension — e.g. `Aadhar.pdf` -> `Aadhar_Unlocked.pdf`.
+     * No timestamps; Android MediaStore auto-appends `(1)`, `(2)` on duplicate saves.
+     */
+    fun buildCleanOutputName(
+        originalName: String?,
+        toolSuffix: String,
+        ext: String,
+        fallbackBase: String = "Document"
+    ): String {
+        val cleanExt = ext.trim().removePrefix(".").lowercase().ifEmpty { "pdf" }
+        val cleanSuffix = toolSuffix.trim().trim('_', ' ')
+            .replace(Regex("[/\\\\:*?\"<>|]"), "_")
+        val rawFile = (originalName ?: "").substringAfterLast('/').substringAfterLast('\\').trim()
+        val withoutExt = if (rawFile.contains('.')) rawFile.substringBeforeLast('.') else rawFile
+        val sanitized = withoutExt
+            .replace(Regex("[/\\\\:*?\"<>|]"), "_")
+            .replace(Regex("\\s+"), " ")
+            .trim(' ', '.', '_')
+            .take(56)
+            .trim(' ', '.', '_')
+        val base = sanitized.ifEmpty { fallbackBase }
+        val finalBase = if (cleanSuffix.isEmpty() || base.endsWith("_$cleanSuffix", ignoreCase = true)) {
+            base
+        } else {
+            "${base}_${cleanSuffix}"
+        }
+        return "$finalBase.$cleanExt"
+    }
+
     fun copyToCache(ctx: Context, uri: Uri, prefix: String): File {
         val out = File(ctx.cacheDir, "${prefix}_${System.nanoTime()}.pdf")
         ctx.contentResolver.openInputStream(uri)?.use { input ->

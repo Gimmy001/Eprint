@@ -96,14 +96,18 @@ fun KbResizerScreen(onBack: () -> Unit) {
         isBusy = false
     }
 
+    var sourceFileName by remember { mutableStateOf("Photo") }
+
     fun loadPickedUri(uri: Uri) {
         isBusy = true
         busyText = "Loading photo..."
         scope.launch(Dispatchers.IO) {
             try {
+                val pickedName = PdfToolHelper.queryName(ctx, uri, "Photo")
                 val sz = KbResizerEngine.queryUriSizeBytes(ctx, uri)
                 val bmp = loadBitmap(ctx, uri, 2800)
                 withContext(Dispatchers.Main) {
+                    sourceFileName = pickedName
                     originalBmp = bmp
                     originalBytes = sz
                     compressed = null
@@ -147,9 +151,10 @@ fun KbResizerScreen(onBack: () -> Unit) {
         val res = compressed ?: return
         isBusy = true
         busyText = "Saving to Gallery..."
+        val outName = PdfToolHelper.buildCleanOutputName(sourceFileName, "Resized", res.format.ext, fallbackBase = "Photo")
         scope.launch(Dispatchers.IO) {
             try {
-                val uri = KbResizerEngine.saveCompressedImage(ctx, res)
+                val uri = KbResizerEngine.saveCompressedImage(ctx, res, outputName = outName)
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintNotifier.notifyImageSaved(savedUri = uri, mime = res.format.mime)

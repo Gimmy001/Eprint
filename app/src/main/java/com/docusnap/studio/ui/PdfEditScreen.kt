@@ -1456,7 +1456,8 @@ fun PdfEditScreen(onBack: () -> Unit) {
             var out: File? = null
             try {
                 out = buildEditedPdfToCache()
-                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, "Edited_PDF_${System.currentTimeMillis()}.pdf")
+                val outName = PdfToolHelper.buildCleanOutputName(fileName, "Edited", "pdf")
+                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, outName)
                 withContext(Dispatchers.Main) {
                     isBusy = false; EprintHaptics.confirm(view); EprintNotifier.notifyPdfSaved(savedUri = uri)
                 }

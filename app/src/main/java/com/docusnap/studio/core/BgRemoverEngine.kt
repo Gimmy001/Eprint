@@ -560,9 +560,9 @@ object BgRemoverEngine {
     }
 
     /** Save cutout directly to Pictures/Eprint via MediaStore (PNG transparent or 96% JPG on color). */
-    fun saveCutoutToGallery(ctx: Context, working: Bitmap, bgColorInt: Int?): Uri {
+    fun saveCutoutToGallery(ctx: Context, working: Bitmap, bgColorInt: Int?, outputName: String? = null): Uri {
         val isPng = bgColorInt == null
-        val displayName = if (isPng) "BG_Removed_Photo_${System.currentTimeMillis()}.png" else "BG_Removed_Photo_${System.currentTimeMillis()}.jpg"
+        val displayName = outputName ?: if (isPng) "Photo_NoBG.png" else "Photo_NoBG.jpg"
         val mime = if (isPng) "image/png" else "image/jpeg"
 
         val values = ContentValues().apply {

@@ -2,6 +2,7 @@ package com.docusnap.studio.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.graphics.Typeface
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -39,12 +40,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -84,7 +88,23 @@ private enum class PageNumFmt(val label: String) {
 }
 
 private enum class WmToolPanel {
-    NONE, TEXT, ROTATE, COLOR, OPACITY, SIZE, PAGE_NO, PAGES
+    NONE, TEXT, POSITION, ROTATE, COLOR, OPACITY, SIZE, PAGE_NO, PAGES
+}
+
+private fun wmReadPageSizePt(pdfFile: File, pageIndex: Int): Pair<Float, Float> {
+    return try {
+        PDDocument.load(pdfFile).use { doc ->
+            if (pageIndex !in 0 until doc.numberOfPages) return@use 595.28f to 841.89f
+            val page = doc.getPage(pageIndex)
+            val mb = page.cropBox ?: page.mediaBox
+            val rot = ((page.rotation % 360) + 360) % 360
+            val w = if (rot % 180 != 0) mb.height else mb.width
+            val h = if (rot % 180 != 0) mb.width else mb.height
+            w.coerceAtLeast(100f) to h.coerceAtLeast(100f)
+        }
+    } catch (_: Exception) {
+        595.28f to 841.89f
+    }
 }
 
 private val wmPresetColors = listOf(
@@ -137,7 +157,19 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
     var wmOpacity by remember { mutableFloatStateOf(0.24f) }
     var wmFontSize by remember { mutableFloatStateOf(46f) }
     var wmAngleDeg by remember { mutableFloatStateOf(45f) } // -45° .. 0° .. +45°
+    var wmPosX by remember { mutableFloatStateOf(0.5f) } // 0.10 .. 0.90 (horizontal center)
+    var wmPosY by remember { mutableFloatStateOf(0.5f) } // 0.08 .. 0.92 (top -> bottom)
     var wmColorArgb by remember { mutableIntStateOf(wmPresetColors[0]) }
+    var pageWidthPt by remember { mutableFloatStateOf(595.28f) }
+
+    // Arimo Bold is metric-identical to Helvetica Bold — guarantees 1:1 preview vs PDF match!
+    val wmPreviewFontFamily = remember(ctx) {
+        try {
+            FontFamily(Typeface.createFromAsset(ctx.assets, "fonts/arimo_bold.ttf"))
+        } catch (_: Exception) {
+            FontFamily.SansSerif
+        }
+    }
 
     // Page Number options
     var pageNumOn by remember { mutableStateOf(true) }
@@ -162,10 +194,12 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
         isBusy = true
         busyLabel = "Loading page ${idx + 1}..."
         scope.launch(Dispatchers.IO) {
+            val (pwPt, _) = wmReadPageSizePt(file, idx)
             val pv = PdfToolHelper.renderPage(file, idx, maxSide = 1400, forPrint = true)
             withContext(Dispatchers.Main) {
                 if (pv != null) {
                     pageIdx = idx
+                    pageWidthPt = pwPt
                     previewBmp = pv
                     zoom = 1f; pan = Offset.Zero
                 } else {
@@ -182,6 +216,7 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
         scope.launch(Dispatchers.IO) {
             try {
                 val (unlocked, count) = PdfToolHelper.openOrUnlock(ctx, file, password)
+                val (pwPt, _) = wmReadPageSizePt(unlocked, 0)
                 val pv = PdfToolHelper.renderPage(unlocked, 0, maxSide = 1400, forPrint = true)
                 withContext(Dispatchers.Main) {
                     val prevReady = readyFile
@@ -196,6 +231,7 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
                     fileName = name
                     pageCount = count
                     pageIdx = 0
+                    pageWidthPt = pwPt
                     previewBmp = pv
                     activePanel = WmToolPanel.NONE
                     zoom = 1f; pan = Offset.Zero
@@ -281,7 +317,7 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
                             cs.beginText()
                             cs.setFont(wmFont, wmFontSize)
                             val m = PdfMatrix()
-                            m.translate(baseLx + visW * 0.5f, baseLy + visH * 0.5f)
+                            m.translate(baseLx + visW * wmPosX, baseLy + visH * (1f - wmPosY))
                             if (abs(wmAngleDeg) > 0.05f) m.rotate(Math.toRadians(wmAngleDeg.toDouble()))
                             m.translate(-tw * 0.5f, -wmFontSize * 0.35f)
                             cs.setTextMatrix(m)
@@ -340,7 +376,8 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
             var out: File? = null
             try {
                 out = buildStampedPdfToCache()
-                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, "Watermarked_PDF_${System.currentTimeMillis()}.pdf")
+                val outName = PdfToolHelper.buildCleanOutputName(fileName, "Watermarked", "pdf")
+                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, outName)
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
@@ -525,10 +562,11 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
                             .border(1.dp, Color(0xFFCBD5E1))
                     ) {
                         val pageWPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-                        val wmScaleSp = with(density) { ((wmFontSize / 595f) * pageWPx).toSp() }
-                        val numScaleSp = with(density) { ((11f / 595f) * pageWPx).coerceAtLeast(8f).toSp() }
-                        val padSide = with(density) { ((28f / 595f) * pageWPx).coerceAtLeast(6f).toDp() }
-                        val padVert = with(density) { ((18f / 595f) * pageWPx).coerceAtLeast(6f).toDp() }
+                        val ptScale = pageWPx / pageWidthPt.coerceAtLeast(100f)
+                        val wmScaleSp = with(density) { (wmFontSize * ptScale).toSp() }
+                        val numScaleSp = with(density) { (11f * ptScale).coerceAtLeast(7f).toSp() }
+                        val padSide = with(density) { (28f * ptScale).coerceAtLeast(5f).toDp() }
+                        val padVert = with(density) { (18f * ptScale).coerceAtLeast(5f).toDp() }
 
                         Image(
                             bitmap = remember(bmp) { bmp.asImageBitmap() },
@@ -538,18 +576,34 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
                         )
                         if (watermarkOn && watermarkText.isNotBlank()) {
                             Box(
-                                modifier = Modifier.fillMaxSize().clipToBounds(),
-                                contentAlignment = Alignment.Center
+                                modifier = Modifier.fillMaxSize().clipToBounds()
                             ) {
                                 Text(
                                     sanitizeAscii(watermarkText).ifEmpty { watermarkText },
                                     color = Color(wmColorArgb).copy(alpha = wmOpacity),
+                                    fontFamily = wmPreviewFontFamily,
                                     fontSize = wmScaleSp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.Normal,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Visible,
-                                    modifier = Modifier.graphicsLayer(rotationZ = -wmAngleDeg)
+                                    modifier = Modifier
+                                        .layout { measurable, c ->
+                                            val p = measurable.measure(
+                                                Constraints(
+                                                    minWidth = 0,
+                                                    minHeight = 0,
+                                                    maxWidth = Constraints.Infinity,
+                                                    maxHeight = Constraints.Infinity
+                                                )
+                                            )
+                                            layout(c.maxWidth, c.maxHeight) {
+                                                val x = (c.maxWidth * wmPosX - p.width * 0.5f).roundToInt()
+                                                val y = (c.maxHeight * wmPosY - p.height * 0.5f).roundToInt()
+                                                p.placeRelative(x, y)
+                                            }
+                                        }
+                                        .graphicsLayer(rotationZ = -wmAngleDeg)
                                 )
                             }
                         }
@@ -743,6 +797,64 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
                         }
                     }
 
+                    WmToolPanel.POSITION -> {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text("Move", color = Color(0xFF94A3B8), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                listOf(
+                                    Triple("Top", 0.5f, 0.14f),
+                                    Triple("Center", 0.5f, 0.5f),
+                                    Triple("Bottom", 0.5f, 0.86f),
+                                    Triple("Left", 0.24f, 0.5f),
+                                    Triple("Right", 0.76f, 0.5f)
+                                ).forEach { (lbl, px, py) ->
+                                    val isSel = abs(wmPosX - px) < 0.02f && abs(wmPosY - py) < 0.02f
+                                    Surface(
+                                        onClick = { wmPosX = px; wmPosY = py; EprintHaptics.tick(view) },
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = if (isSel) Color(0xFF0D9488) else Color(0xFF1A313D),
+                                        border = BorderStroke(1.dp, if (isSel) Color(0xFF2DD4BF) else Color(0xFF2B4C5E))
+                                    ) {
+                                        Text(lbl, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                    }
+                                }
+                                Spacer(Modifier.weight(1f))
+                                Icon(Icons.Default.Check, "Done", tint = Color(0xFF2DD4BF), modifier = Modifier.size(20.dp).clickable { activePanel = WmToolPanel.NONE })
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("L/R", color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
+                                WmStepCircle("-") { wmPosX = (wmPosX - 0.03f).coerceIn(0.08f, 0.92f); EprintHaptics.tick(view) }
+                                WmSlimSlider(
+                                    value = wmPosX,
+                                    valueRange = 0.08f..0.92f,
+                                    activeColor = Color(0xFF14B8A6),
+                                    showCenterTick = true,
+                                    onValueChange = { wmPosX = if (abs(it - 0.5f) < 0.015f) 0.5f else it },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                WmStepCircle("+") { wmPosX = (wmPosX + 0.03f).coerceIn(0.08f, 0.92f); EprintHaptics.tick(view) }
+                                Text("${(wmPosX * 100).roundToInt()}%", color = Color(0xFF2DD4BF), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(30.dp), textAlign = TextAlign.End)
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("U/D", color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
+                                WmStepCircle("-") { wmPosY = (wmPosY - 0.03f).coerceIn(0.06f, 0.94f); EprintHaptics.tick(view) }
+                                WmSlimSlider(
+                                    value = wmPosY,
+                                    valueRange = 0.06f..0.94f,
+                                    activeColor = Color(0xFF2DD4BF),
+                                    showCenterTick = true,
+                                    onValueChange = { wmPosY = if (abs(it - 0.5f) < 0.015f) 0.5f else it },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                WmStepCircle("+") { wmPosY = (wmPosY + 0.03f).coerceIn(0.06f, 0.94f); EprintHaptics.tick(view) }
+                                Text("${(wmPosY * 100).roundToInt()}%", color = Color(0xFF2DD4BF), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(30.dp), textAlign = TextAlign.End)
+                            }
+                        }
+                    }
+
                     WmToolPanel.SIZE -> {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
@@ -750,16 +862,16 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text("Size", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            WmStepCircle("-") { wmFontSize = (wmFontSize - 2f).coerceIn(18f, 96f); EprintHaptics.tick(view) }
+                            WmStepCircle("-") { wmFontSize = (wmFontSize - 2f).coerceIn(14f, 120f); EprintHaptics.tick(view) }
                             WmSlimSlider(
                                 value = wmFontSize,
-                                valueRange = 18f..96f,
+                                valueRange = 14f..120f,
                                 activeColor = Color(0xFFF59E0B),
                                 onValueChange = { wmFontSize = it },
                                 modifier = Modifier.weight(1f)
                             )
-                            WmStepCircle("+") { wmFontSize = (wmFontSize + 2f).coerceIn(18f, 96f); EprintHaptics.tick(view) }
-                            Text("${wmFontSize.roundToInt()}", color = Color(0xFFFDE047), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.dp), textAlign = TextAlign.End)
+                            WmStepCircle("+") { wmFontSize = (wmFontSize + 2f).coerceIn(14f, 120f); EprintHaptics.tick(view) }
+                            Text("${wmFontSize.roundToInt()}", color = Color(0xFFFDE047), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(28.dp), textAlign = TextAlign.End)
                             Icon(Icons.Default.Check, "Done", tint = Color(0xFF2DD4BF), modifier = Modifier.size(20.dp).clickable { activePanel = WmToolPanel.NONE })
                         }
                     }
@@ -868,6 +980,10 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
                 ) {
                     WmToolIcon(Icons.Default.TextFields, "Text", Color(0xFF0D9488), activePanel == WmToolPanel.TEXT) {
                         activePanel = if (activePanel == WmToolPanel.TEXT) WmToolPanel.NONE else WmToolPanel.TEXT
+                        EprintHaptics.tick(view)
+                    }
+                    WmToolIcon(Icons.Default.OpenWith, "Position", Color(0xFF14B8A6), activePanel == WmToolPanel.POSITION) {
+                        activePanel = if (activePanel == WmToolPanel.POSITION) WmToolPanel.NONE else WmToolPanel.POSITION
                         EprintHaptics.tick(view)
                     }
                     WmToolIcon(Icons.Default.RotateRight, "Rotate", Color(0xFF8B5CF6), activePanel == WmToolPanel.ROTATE) {

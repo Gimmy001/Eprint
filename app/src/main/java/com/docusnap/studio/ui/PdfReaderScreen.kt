@@ -345,7 +345,7 @@ fun PdfReaderScreen(onBack: () -> Unit) {
             fileName = fileName,
             passwordError = unlockError,
             isBusy = isBusy,
-            onDismiss = { showUnlockDialog = false; unlockError = null; lockedTempFile = null },
+            onDismiss = { try { lockedTempFile?.delete() } catch (_: Exception) {}; showUnlockDialog = false; unlockError = null; lockedTempFile = null },
             onUnlock = { pw -> lockedTempFile?.let { ingest(it, fileName, pw) } }
         )
     }

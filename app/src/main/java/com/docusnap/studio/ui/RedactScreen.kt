@@ -64,6 +64,7 @@ fun RedactScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     var sourceFile by remember { mutableStateOf<File?>(null) }
+    var sourceFileName by remember { mutableStateOf("Document") }
     var unlockedFile by remember { mutableStateOf<File?>(null) }
     var pageBmp by remember { mutableStateOf<Bitmap?>(null) }
     var pageCount by remember { mutableIntStateOf(1) }
@@ -231,11 +232,13 @@ fun RedactScreen(onBack: () -> Unit) {
         isBusy = true
         busyLabel = if (asPdf) "Saving safe PDF..." else "Saving safe JPG..."
         val snapshot = regions.toList()
+        val ext = if (asPdf) "pdf" else "jpg"
+        val outName = PdfToolHelper.buildCleanOutputName(sourceFileName, "Masked", ext, fallbackBase = "Document")
         scope.launch(Dispatchers.IO) {
             try {
                 val finalBmp = RedactEngine.renderRedactedBitmap(base, snapshot)
-                val savedUri = if (asPdf) RedactEngine.saveRedactedPdf(ctx, finalBmp)
-                else RedactEngine.saveRedactedJpg(ctx, finalBmp)
+                val savedUri = if (asPdf) RedactEngine.saveRedactedPdf(ctx, finalBmp, outName)
+                else RedactEngine.saveRedactedJpg(ctx, finalBmp, outName)
                 finalBmp.recycle()
                 withContext(Dispatchers.Main) {
                     isBusy = false
@@ -281,8 +284,10 @@ fun RedactScreen(onBack: () -> Unit) {
             busyLabel = "Reading PDF..."
             scope.launch(Dispatchers.IO) {
                 try {
+                    val pickedName = PdfToolHelper.queryName(ctx, uri, "Document.pdf")
                     val temp = PdfCardSlicerEngine.copyUriToTempPdf(ctx, uri, "redact")
                     withContext(Dispatchers.Main) {
+                        sourceFileName = pickedName
                         sourceFile = temp
                         loadPdf(temp, 0, null)
                     }
@@ -302,8 +307,10 @@ fun RedactScreen(onBack: () -> Unit) {
             busyLabel = "Loading image..."
             scope.launch(Dispatchers.IO) {
                 try {
+                    val pickedName = PdfToolHelper.queryName(ctx, uri, "Document")
                     val bmp = loadBitmap(ctx, uri, 3508)
                     withContext(Dispatchers.Main) {
+                        sourceFileName = pickedName
                         sourceFile = null
                         unlockedFile = null
                         pageBmp = bmp

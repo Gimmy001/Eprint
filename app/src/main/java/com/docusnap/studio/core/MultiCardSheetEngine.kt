@@ -238,7 +238,7 @@ object MultiCardSheetEngine {
         val tagged = injectJpegDpi(baos.toByteArray(), actualDpi)
 
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "Multi_Card_A4_${actualDpi}dpi_${System.currentTimeMillis()}.jpg")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "Multi_Card_A4_${actualDpi}dpi.jpg")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
             put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Eprint")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -263,7 +263,7 @@ object MultiCardSheetEngine {
         largeFill: Boolean
     ): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "Multi_Card_A4_${System.currentTimeMillis()}.pdf")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "Multi_Card_A4.pdf")
             put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
             put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Eprint")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -351,7 +351,6 @@ object MultiCardSheetEngine {
         val scale = (effDpi / 300f).coerceIn(1f, 2f)
         val outW = (A4W * scale).roundToInt()
         val outH = (A4H * scale).roundToInt()
-        val ts = System.currentTimeMillis()
         val resolver = ctx.contentResolver
         var lastUri: Uri? = null
 
@@ -375,9 +374,9 @@ object MultiCardSheetEngine {
             val tagged = injectJpegDpi(baos.toByteArray(), actualDpi)
 
             val fileName = if (nonEmpty.size == 1) {
-                "Multi_Card_A4_${actualDpi}dpi_${ts}.jpg"
+                "Multi_Card_A4_${actualDpi}dpi.jpg"
             } else {
-                "Multi_Card_A4_P${idx + 1}_${actualDpi}dpi_${ts}.jpg"
+                "Multi_Card_A4_P${idx + 1}_${actualDpi}dpi.jpg"
             }
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
@@ -410,7 +409,7 @@ object MultiCardSheetEngine {
         if (nonEmpty.isEmpty()) return null
         val nameTag = if (nonEmpty.size == 1) "Multi_Card_A4" else "Multi_Card_A4_${nonEmpty.size}pages"
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "${nameTag}_${System.currentTimeMillis()}.pdf")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "${nameTag}.pdf")
             put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
             put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Eprint")
             put(MediaStore.MediaColumns.IS_PENDING, 1)

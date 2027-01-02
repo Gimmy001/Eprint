@@ -252,7 +252,8 @@ fun PdfSignScreen(onBack: () -> Unit) {
         scope.launch(Dispatchers.IO) {
             try {
                 val out = buildSignedPdfToCache()
-                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, "Signed_PDF_${System.currentTimeMillis()}.pdf")
+                val outName = PdfToolHelper.buildCleanOutputName(fileName, "Signed", "pdf")
+                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, outName)
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
@@ -523,7 +524,7 @@ fun PdfSignScreen(onBack: () -> Unit) {
             fileName = fileName,
             passwordError = unlockError,
             isBusy = isBusy,
-            onDismiss = { showUnlockDialog = false; unlockError = null; lockedTempFile = null },
+            onDismiss = { try { lockedTempFile?.delete() } catch (_: Exception) {}; showUnlockDialog = false; unlockError = null; lockedTempFile = null },
             onUnlock = { pw -> lockedTempFile?.let { ingest(it, fileName, pw) } }
         )
     }

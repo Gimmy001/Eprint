@@ -93,6 +93,7 @@ fun BgRemoverScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     var originalBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var sourceFileName by remember { mutableStateOf("Photo") }
     var workingBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var renderVersion by remember { mutableIntStateOf(0) }
 
@@ -239,10 +240,12 @@ fun BgRemoverScreen(onBack: () -> Unit) {
             processingLabel = "Loading photo..."
             scope.launch(Dispatchers.IO) {
                 try {
+                    val pickedName = PdfToolHelper.queryName(ctx, uri, "Photo")
                     val decoded = loadBitmap(ctx, uri, 1600)
                     val orig = BgRemoverEngine.prepareOriginal(decoded, 1600)
                     val work = BgRemoverEngine.createWorkingCopy(orig)
                     withContext(Dispatchers.Main) {
+                        sourceFileName = pickedName
                         originalBitmap = orig
                         workingBitmap = work
                         undoStack.clear()
@@ -272,9 +275,11 @@ fun BgRemoverScreen(onBack: () -> Unit) {
         processingLabel = if (selectedBackdrop.androidColor == null) "Saving transparent PNG..." else "Saving HD JPG..."
         val bgCol = selectedBackdrop.androidColor
         val mime = if (bgCol == null) "image/png" else "image/jpeg"
+        val ext = if (bgCol == null) "png" else "jpg"
+        val outName = PdfToolHelper.buildCleanOutputName(sourceFileName, "NoBG", ext, fallbackBase = "Photo")
         scope.launch(Dispatchers.IO) {
             try {
-                val uri = BgRemoverEngine.saveCutoutToGallery(ctx, bmp, bgCol)
+                val uri = BgRemoverEngine.saveCutoutToGallery(ctx, bmp, bgCol, outName)
                 withContext(Dispatchers.Main) {
                     isProcessing = false
                     EprintNotifier.notifyImageSaved(savedUri = uri, mime = mime)

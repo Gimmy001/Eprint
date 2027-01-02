@@ -597,7 +597,7 @@ object PassportPhotoEngine {
             PassportSheetType.A4_5X7 -> "Passport_A4_5x7_${count}pcs_${usedDpi}dpi"
         }
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "${tag}_${System.currentTimeMillis()}.jpg")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "${tag}.jpg")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
             put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Eprint")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -651,7 +651,7 @@ object PassportPhotoEngine {
             PassportSheetType.A4_5X7 -> "Passport_A4_5x7_${count}pcs_${renderDpi}dpi"
         }
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "${tag}_${System.currentTimeMillis()}.pdf")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "${tag}.pdf")
             put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
             put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Eprint")
             put(MediaStore.MediaColumns.IS_PENDING, 1)

@@ -233,9 +233,9 @@ private fun fitOntoA4Sheet(bmp: Bitmap, fillFullBleed: Boolean = true): Bitmap {
     return out
 }
 
-private fun saveCroppedJpg(ctx: Context, bmp: Bitmap, prefix: String = "Cropped_Photo"): Uri {
+private fun saveCroppedJpg(ctx: Context, bmp: Bitmap, prefix: String = "Cropped_Photo", outputName: String? = null): Uri {
     val values = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_${System.currentTimeMillis()}.jpg")
+        put(MediaStore.MediaColumns.DISPLAY_NAME, outputName ?: "${prefix}.jpg")
         put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
         put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Eprint")
         put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -274,9 +274,9 @@ private fun writeA4PdfLosslessToStream(ctx: Context, out: java.io.OutputStream, 
     }
 }
 
-private fun saveA4PdfLossless(ctx: Context, bmp: Bitmap): Uri {
+private fun saveA4PdfLossless(ctx: Context, bmp: Bitmap, outputName: String? = null): Uri {
     val values = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, "A4_Print_${System.currentTimeMillis()}.pdf")
+        put(MediaStore.MediaColumns.DISPLAY_NAME, outputName ?: "A4_Print.pdf")
         put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
         put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Eprint")
         put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -440,6 +440,7 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
 
     var baseFullBmp by remember { mutableStateOf<Bitmap?>(null) }
     var orientedFullBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var sourceFileName by remember { mutableStateOf("Photo") }
     var orientedPreviewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var displayBmp by remember { mutableStateOf<Bitmap?>(null) }
 
@@ -513,9 +514,11 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
     fun loadPickedUri(uri: Uri) {
         scope.launch(Dispatchers.IO) {
             try {
+                val pickedName = PdfToolHelper.queryName(ctx, uri, "Photo")
                 val bmp = loadBitmap(ctx, uri, 4096)
                 val pv = scaleForPreview(bmp, 1400)
                 withContext(Dispatchers.Main) {
+                    sourceFileName = pickedName
                     baseFullBmp = bmp
                     orientedFullBmp = bmp
                     orientedPreviewBmp = pv
@@ -588,11 +591,13 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
 
     fun saveOutput(forceA4: Boolean = (aspect == CropAspectOpt.A4)) {
         isBusy = true
+        val suffix = if (forceA4) "A4" else "Cropped"
+        val outName = PdfToolHelper.buildCleanOutputName(sourceFileName, suffix, "jpg", fallbackBase = "Photo")
         scope.launch(Dispatchers.IO) {
             try {
                 val cropped = buildFullResCropped() ?: error("No photo")
                 val finalBmp = if (forceA4) fitOntoA4Sheet(cropped, fillFullBleed = a4FullBleed) else cropped
-                val uri = saveCroppedJpg(ctx, finalBmp, if (forceA4) "A4_Photo" else "Cropped_Photo")
+                val uri = saveCroppedJpg(ctx, finalBmp, if (forceA4) "A4_Photo" else "Cropped_Photo", outName)
                 if (finalBmp !== cropped) cropped.recycle()
                 if (finalBmp !== orientedFullBmp) finalBmp.recycle()
                 withContext(Dispatchers.Main) {
@@ -1229,7 +1234,8 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                             isBusy = true
                             scope.launch(Dispatchers.IO) {
                                 try {
-                                    val uri = saveCroppedJpg(ctx, pvBmp, "A4_Photo")
+                                    val outName = PdfToolHelper.buildCleanOutputName(sourceFileName, "A4", "jpg", fallbackBase = "Photo")
+                                    val uri = saveCroppedJpg(ctx, pvBmp, "A4_Photo", outName)
                                     withContext(Dispatchers.Main) {
                                         isBusy = false
                                         EprintHaptics.confirm(view)
@@ -1255,7 +1261,8 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                             isBusy = true
                             scope.launch(Dispatchers.IO) {
                                 try {
-                                    val uri = saveA4PdfLossless(ctx, pvBmp)
+                                    val outName = PdfToolHelper.buildCleanOutputName(sourceFileName, "A4", "pdf", fallbackBase = "Photo")
+                                    val uri = saveA4PdfLossless(ctx, pvBmp, outName)
                                     withContext(Dispatchers.Main) {
                                         isBusy = false
                                         EprintHaptics.confirm(view)

@@ -199,11 +199,8 @@ fun PdfSecurityScreen(mode: PdfSecurityMode, onBack: () -> Unit) {
         scope.launch(Dispatchers.IO) {
             try {
                 val out = buildOutputToCache()
-                val label = if (mode == PdfSecurityMode.UNLOCK) {
-                    "Unlocked_PDF_${System.currentTimeMillis()}.pdf"
-                } else {
-                    "Protected_PDF_${System.currentTimeMillis()}.pdf"
-                }
+                val suffix = if (mode == PdfSecurityMode.UNLOCK) "Unlocked" else "Protected"
+                val label = PdfToolHelper.buildCleanOutputName(fileName, suffix, "pdf")
                 val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, label)
                 withContext(Dispatchers.Main) {
                     isBusy = false
@@ -479,7 +476,7 @@ fun PdfSecurityScreen(mode: PdfSecurityMode, onBack: () -> Unit) {
             fileName = fileName,
             passwordError = unlockError,
             isBusy = isBusy,
-            onDismiss = { showUnlockDialog = false; unlockError = null; lockedTempFile = null },
+            onDismiss = { try { lockedTempFile?.delete() } catch (_: Exception) {}; showUnlockDialog = false; unlockError = null; lockedTempFile = null },
             onUnlock = { pw -> lockedTempFile?.let { ingest(it, fileName, pw) } }
         )
     }
