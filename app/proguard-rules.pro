@@ -20,5 +20,8 @@
 -keep class com.google.mlkit.** { *; }
 -keep class com.google.android.gms.** { *; }
 
+# Keep ZXing QR/Barcode generator classes
+-keep class com.google.zxing.** { *; }
+
 # Keep our own data/enum types safe
 -keep class com.docusnap.studio.core.** { *; }

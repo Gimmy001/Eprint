@@ -77,7 +77,7 @@ private val eprintTools = listOf(
     EprintTool("photo_dop", "Photo + Name & DOP", "Add name & date strip", "Photo & Form Studio", Icons.Default.PersonPin, Color(0xFFEC4899), isLive = true, titleHi = "फ़ोटो + नाम व तारीख़", subtitleHi = "नाम और DOP स्ट्रिप जोड़ें"),
     EprintTool("crop_rotate", "Free Crop & Rotate", "Pinch zoom, flip & ratios", "Photo & Form Studio", Icons.Default.CropRotate, Color(0xFF0EA5E9), isLive = true, titleHi = "फ़्री क्रॉप और रोटेट", subtitleHi = "ज़ूम, फ्लिप और रेशियो"),
     EprintTool("convert_exif", "Convert & EXIF Clean", "JPG/PNG/WebP & strip GPS", "Photo & Form Studio", Icons.Default.Transform, Color(0xFF9333EA), titleHi = "कन्वर्ट व EXIF क्लीन", subtitleHi = "फ़ॉर्मेट बदलें व GPS हटाएँ"),
-    EprintTool("qr_studio", "QR Code Studio", "Generate & live camera scan", "Photo & Form Studio", Icons.Default.QrCode2, Color(0xFF8B5CF6), titleHi = "QR कोड स्टूडियो", subtitleHi = "QR बनाएँ और स्कैन करें"),
+    EprintTool("qr_studio", "QR & Barcode Studio", "Scan & make QR / Barcodes", "Photo & Form Studio", Icons.Default.QrCode2, Color(0xFF8B5CF6), isLive = true, titleHi = "QR व बारकोड स्टूडियो", subtitleHi = "QR/बारकोड स्कैन व बनाएँ"),
 
     // PDF Suite
     EprintTool("pdf_edit", "Edit PDF (Text & Patch)", "Offline Hindi/EN/Math • AI Guard", "PDF Suite", Icons.Default.EditNote, Color(0xFFEF4444), isLive = true, isHot = true, titleHi = "PDF एडिट (टेक्स्ट व पैच)", subtitleHi = "ऑफ़लाइन हिंदी/EN • AI गार्ड"),

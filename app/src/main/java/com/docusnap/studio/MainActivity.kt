@@ -49,6 +49,7 @@ import com.docusnap.studio.ui.PdfToImagesScreen
 import com.docusnap.studio.ui.PdfWatermarkScreen
 import com.docusnap.studio.ui.PhotoDopScreen
 import com.docusnap.studio.ui.PhotoSignScreen
+import com.docusnap.studio.ui.QrStudioScreen
 import com.docusnap.studio.ui.RedactScreen
 import com.docusnap.studio.ui.StudioScreen
 import kotlinx.coroutines.Dispatchers
@@ -249,6 +250,9 @@ private fun App(
         }
         activeTool == "pdf_reader" -> {
             PdfReaderScreen(onBack = { activeTool = "home" })
+        }
+        activeTool == "qr_studio" -> {
+            QrStudioScreen(onBack = { activeTool = "home" })
         }
         else -> {
             holder.SaveableStateProvider("home") {
