@@ -491,7 +491,8 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    if (mode == PdfCombineMode.MERGE) "Merge PDFs" else "Split / Extract PDF",
+                    if (mode == PdfCombineMode.MERGE) EprintLang.t("Merge PDFs", "PDF मर्ज करें")
+                    else EprintLang.t("Split / Extract PDF", "PDF स्प्लिट / निकालें"),
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
@@ -499,9 +500,15 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                 )
                 Text(
                     if (mode == PdfCombineMode.MERGE) {
-                        "${mergeList.size} PDF(s) • Lossless vector merge"
+                        EprintLang.t(
+                            "${mergeList.size} PDF(s) • Lossless vector merge",
+                            "${mergeList.size} PDF • लॉसलेस वेक्टर मर्ज"
+                        )
                     } else {
-                        if (splitFile != null) "${selectedPages.size}/$splitTotalPages page(s) selected" else "Pick a PDF to extract pages"
+                        if (splitFile != null) EprintLang.t(
+                            "${selectedPages.size}/$splitTotalPages page(s) selected",
+                            "${selectedPages.size}/$splitTotalPages पेज चुने गए"
+                        ) else EprintLang.t("Pick a PDF to extract pages", "पेज निकालने के लिए PDF चुनें")
                     },
                     color = Color(0xFF2DD4BF),
                     fontSize = 10.sp
@@ -541,7 +548,8 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                         )
                     }
                     Text(
-                        if (mode == PdfCombineMode.MERGE) "Combine PDFs (Zero Quality Loss)" else "Extract Selected Pages",
+                        if (mode == PdfCombineMode.MERGE) EprintLang.t("Combine PDFs (Zero Quality Loss)", "PDF जोड़ें (बिना क्वालिटी घटाए)")
+                        else EprintLang.t("Extract Selected Pages", "चुने हुए पेज अलग करें"),
                         color = Color.White,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -549,9 +557,15 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                     )
                     Text(
                         if (mode == PdfCombineMode.MERGE) {
-                            "Add 2 or more PDFs (supports password unlock), reorder them, and merge into one sharp original-quality PDF."
+                            EprintLang.t(
+                                "Add 2 or more PDFs (supports password unlock), reorder them, and merge into one sharp original-quality PDF.",
+                                "2 या ज़्यादा PDF चुनें (पासवर्ड अनलॉक सहित), क्रम बदलें और एक साफ़ ओरिजिनल-क्वालिटी PDF बनाएँ।"
+                            )
                         } else {
-                            "Pick any PDF (supports password unlock), tap the pages you want to keep, and extract them with zero quality loss."
+                            EprintLang.t(
+                                "Pick any PDF (supports password unlock), tap the pages you want to keep, and extract them with zero quality loss.",
+                                "कोई भी PDF चुनें (पासवर्ड अनलॉक सहित), जो पेज चाहिए उन पर टैप करें और बिना क्वालिटी घटाए निकाल लें।"
+                            )
                         },
                         color = Color(0xFF94A3B8),
                         fontSize = 12.5.sp,
@@ -568,7 +582,12 @@ fun PdfMergeSplitScreen(mode: PdfCombineMode, onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (mode == PdfCombineMode.MERGE) "Select PDFs" else "Select PDF", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(
+                            if (mode == PdfCombineMode.MERGE) EprintLang.t("Select PDFs", "PDF चुनें")
+                            else EprintLang.t("Select PDF", "PDF चुनें"),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
                     }
                 }
             } else if (mode == PdfCombineMode.MERGE) {

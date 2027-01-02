@@ -77,27 +77,41 @@ fun PdfToImagesScreen(onBack: () -> Unit) {
                     if (tb != null) rendered.add(PdfImgThumb(i, tb))
                 }
                 withContext(Dispatchers.Main) {
+                    val prevReady = readyFile
+                    val prevLocked = lockedTempFile
                     readyFile = unlocked
                     fileName = name
                     totalPages = count
                     thumbs.clear(); thumbs.addAll(rendered)
                     selectedPages.clear(); selectedPages.addAll(rendered.map { it.index })
                     showUnlockDialog = false; unlockError = null; lockedTempFile = null
+                    if (prevReady != null && prevReady != unlocked) prevReady.delete()
+                    if (prevLocked != null && prevLocked != unlocked) prevLocked.delete()
+                    if (file != unlocked) file.delete()
                     isBusy = false
                     EprintHaptics.confirm(view)
                     if (count > 60) EprintNotifier.notifyInfo("First 60 of $count pages shown")
                 }
             } catch (_: PdfPasswordRequiredException) {
                 withContext(Dispatchers.Main) {
+                    val prevLocked = lockedTempFile
+                    if (prevLocked != null && prevLocked != file) prevLocked.delete()
                     isBusy = false; lockedTempFile = file; fileName = name; unlockError = null; showUnlockDialog = true
                 }
             } catch (_: PdfWrongPasswordException) {
                 withContext(Dispatchers.Main) {
-                    isBusy = false; unlockError = "Wrong password — try again"; showUnlockDialog = true
+                    isBusy = false; unlockError = EprintLang.t("Wrong password — try again", "गलत पासवर्ड — फिर प्रयास करें"); showUnlockDialog = true
+                }
+            } catch (_: OutOfMemoryError) {
+                if (file != readyFile && file != lockedTempFile) file.delete()
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError(EprintLang.t("PDF too large for memory", "PDF मेमोरी के लिए बहुत बड़ी है"))
                 }
             } catch (_: Exception) {
+                if (file != readyFile && file != lockedTempFile) file.delete()
                 withContext(Dispatchers.Main) {
-                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError("Cannot open PDF")
+                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError(EprintLang.t("Cannot open PDF", "PDF खुल नहीं सकी"))
                 }
             }
         }
@@ -112,8 +126,11 @@ fun PdfToImagesScreen(onBack: () -> Unit) {
                     val name = PdfToolHelper.queryName(ctx, uri, "Document.pdf")
                     val tmp = PdfToolHelper.copyToCache(ctx, uri, "p2i")
                     withContext(Dispatchers.Main) { ingest(tmp, name, null) }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है")) }
                 } catch (_: Exception) {
-                    withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Cannot read PDF") }
+                    withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Cannot read PDF", "PDF पढ़ी नहीं जा सकी")) }
                 }
             }
         }
@@ -123,7 +140,7 @@ fun PdfToImagesScreen(onBack: () -> Unit) {
         val src = readyFile ?: return
         val pages = selectedPages.distinct().sorted()
         if (pages.isEmpty()) {
-            EprintNotifier.notifyError("Select at least 1 page")
+            EprintNotifier.notifyError(EprintLang.t("Select at least 1 page", "कम से कम 1 पेज चुनें"))
             return
         }
         isBusy = true
@@ -168,11 +185,14 @@ fun PdfToImagesScreen(onBack: () -> Unit) {
                             EprintNotifier.notifyInfo("Memory safe: rendered at ${lowestDpi} DPI")
                         }
                     } else {
-                        EprintNotifier.notifyError("Export failed")
+                        EprintNotifier.notifyError(EprintLang.t("Export failed", "सेव नहीं हुआ"))
                     }
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है")) }
             } catch (_: Exception) {
-                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Export failed") }
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Export failed", "सेव नहीं हुआ")) }
             }
         }
     }
@@ -206,8 +226,11 @@ fun PdfToImagesScreen(onBack: () -> Unit) {
                     EprintHaptics.confirm(view)
                     EprintShareHelper.shareCacheFile(ctx, outFile, mime, "Share PDF Image")
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है")) }
             } catch (_: Exception) {
-                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Share failed") }
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Share failed", "शेयर नहीं हुआ")) }
             }
         }
     }
@@ -222,10 +245,13 @@ fun PdfToImagesScreen(onBack: () -> Unit) {
             .navigationBarsPadding()
     ) {
         PdfToolTopBar(
-            title = "PDF to HD Images",
+            title = EprintLang.t("PDF to HD Images", "PDF से HD इमेज"),
             subtitle = if (readyFile != null) {
-                "${selectedPages.size}/$totalPages selected • ${selectedDpi} DPI • ${if (exportPng) "PNG Lossless" else "JPG 100%"}"
-            } else "Export pages at 300 / 600 / 900 / 1200 DPI",
+                EprintLang.t(
+                    "${selectedPages.size}/$totalPages selected • ${selectedDpi} DPI • ${if (exportPng) "PNG Lossless" else "JPG 100%"}",
+                    "${selectedPages.size}/$totalPages चुने • ${selectedDpi} DPI • ${if (exportPng) "PNG लॉसलेस" else "JPG 100%"}"
+                )
+            } else EprintLang.t("Export pages at 300 / 600 / 900 / 1200 DPI", "300 / 600 / 900 / 1200 DPI में पेज सेव करें"),
             onBack = onBack
         )
 
@@ -237,8 +263,11 @@ fun PdfToImagesScreen(onBack: () -> Unit) {
                 PdfEmptyPicker(
                     icon = Icons.Default.Image,
                     gradient = listOf(Color(0xFFE11D48), Color(0xFFBE123C)),
-                    heading = "Convert PDF to HD Images",
-                    description = "Select any PDF (supports password unlock), pick 300–1200 DPI and JPG 100% or Lossless PNG.",
+                    heading = EprintLang.t("Convert PDF to HD Images", "PDF को HD इमेज में बदलें"),
+                    description = EprintLang.t(
+                        "Select any PDF (supports password unlock), pick 300–1200 DPI and JPG 100% or Lossless PNG.",
+                        "कोई भी PDF (पासवर्ड अनलॉक सहित) चुनें, 300–1200 DPI और JPG 100% या PNG लॉसलेस में सेव करें।"
+                    ),
                     onPick = { pdfPicker.launch(arrayOf("application/pdf")) }
                 )
             } else {

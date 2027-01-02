@@ -196,7 +196,7 @@ fun KbResizerScreen(onBack: () -> Unit) {
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("Photo Resizer & Compress", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                Text(EprintLang.t("Photo Resizer & Compress", "फ़ोटो रीसाइज़र व कंप्रेस"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
                 if (originalBmp != null && compressed != null) {
                     val res = compressed!!
                     Text(
@@ -249,9 +249,12 @@ fun KbResizerScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.PhotoSizeSelectLarge, null, tint = Color.White, modifier = Modifier.size(40.dp))
                     }
-                    Text("MB to KB HD Compressor", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(EprintLang.t("MB to KB HD Compressor", "MB से KB HD कंप्रेसर"), color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "Compress large photos (e.g. 7 MB → 50 KB) with multi-step sharp scaling & high JPEG quality — zero blocky squares, plus exact W×H & DPI.",
+                        EprintLang.t(
+                            "Compress large photos (e.g. 7 MB → 50 KB) with multi-step sharp scaling & high JPEG quality — zero blocky squares, plus exact W×H & DPI.",
+                            "बड़ी फ़ोटो (जैसे 7 MB → 50 KB) को साफ़ HD क्वालिटी में कंप्रेस करें — बिना धुंधले हुए, सटीक साइज़ व DPI के साथ।"
+                        ),
                         color = Color(0xFF94A3B8),
                         fontSize = 12.5.sp,
                         textAlign = TextAlign.Center
@@ -265,7 +268,7 @@ fun KbResizerScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Add Gallery", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(EprintLang.t("Add Gallery", "गैलरी से चुनें"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                         OutlinedButton(
                             onClick = { launchCamera() },
@@ -276,7 +279,7 @@ fun KbResizerScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.CameraAlt, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(7.dp))
-                            Text("Camera", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(EprintLang.t("Camera", "कैमरा"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                     }
                 }

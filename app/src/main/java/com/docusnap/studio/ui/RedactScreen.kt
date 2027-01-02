@@ -363,7 +363,7 @@ fun RedactScreen(onBack: () -> Unit) {
             }
 
             if (pageBmp == null) {
-                Text("Mask & Blur Your Documents", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
+                Text(EprintLang.t("Mask & Blur Your Documents", "डॉक्यूमेंट मास्क व ब्लर"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
             } else {
                 Spacer(Modifier.weight(1f))
                 val canUndo = undoStack.isNotEmpty() && !isBusy
@@ -467,9 +467,12 @@ fun RedactScreen(onBack: () -> Unit) {
                             }
                         }
                     }
-                    Text("Mask & Blur Your Documents", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+                    Text(EprintLang.t("Mask & Blur Your Documents", "डॉक्यूमेंट मास्क व ब्लर"), color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
                     Text(
-                        "Hide QR codes, Aadhaar, VID, PAN, EPIC, Mobile & private details with smooth Blur, Pixelate, or White Strip — 100% offline. Locked PDFs unlock right here.",
+                        EprintLang.t(
+                            "Hide QR codes, Aadhaar, VID, PAN, EPIC, Mobile & private details with smooth Blur, Pixelate, or White Strip — 100% offline. Locked PDFs unlock right here.",
+                            "QR कोड, आधार, VID, PAN, वोटर ID, मोबाइल व निजी जानकारी को स्मूद ब्लर, पिक्सेलेट या सफेद पट्टी से 100% ऑफ़लाइन छिपाएँ।"
+                        ),
                         color = Color(0xFF94A3B8),
                         fontSize = 12.5.sp,
                         textAlign = TextAlign.Center
@@ -483,7 +486,7 @@ fun RedactScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Select PDF", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(EprintLang.t("Select PDF", "PDF चुनें"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                         OutlinedButton(
                             onClick = { imgPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
@@ -494,7 +497,7 @@ fun RedactScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(7.dp))
-                            Text("Image", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(EprintLang.t("Image", "फ़ोटो"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                     }
                 }

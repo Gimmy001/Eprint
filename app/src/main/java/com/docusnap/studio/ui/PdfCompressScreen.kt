@@ -458,7 +458,7 @@ fun PdfCompressScreen(onBack: () -> Unit) {
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("Compress PDF", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(EprintLang.t("Compress PDF", "PDF कंप्रेस करें"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     if (readyFile != null) {
                         val rangeTxt = when (preset) {
@@ -467,8 +467,11 @@ fun PdfCompressScreen(onBack: () -> Unit) {
                             PdfCompressPreset.HIGH -> "500 KB-1 MB"
                             PdfCompressPreset.TARGET_KB -> "≤${targetKb} KB"
                         }
-                        "Pg ${pageIdx + 1}/$pageCount • ${preset.label} ($rangeTxt)"
-                    } else "Shrink PDF MB to KB offline",
+                        EprintLang.t(
+                            "Pg ${pageIdx + 1}/$pageCount • ${preset.label} ($rangeTxt)",
+                            "पेज ${pageIdx + 1}/$pageCount • ${preset.label} ($rangeTxt)"
+                        )
+                    } else EprintLang.t("Shrink PDF MB to KB offline", "ऑफ़लाइन PDF साइज़ MB से KB करें"),
                     color = Color(0xFF2DD4BF),
                     fontSize = 9.5.sp,
                     maxLines = 1,
@@ -539,8 +542,11 @@ fun PdfCompressScreen(onBack: () -> Unit) {
                 PdfEmptyPicker(
                     icon = Icons.Default.Compress,
                     gradient = listOf(Color(0xFFEF4444), Color(0xFFB91C1C)),
-                    heading = "Compress PDF (MB → KB)",
-                    description = "Real binary-search KB compression: Extreme (150-200 KB), Balanced (≤300 KB), High HD (500 KB-1 MB), or exact custom Target KB.",
+                    heading = EprintLang.t("Compress PDF (MB → KB)", "PDF कंप्रेस करें (MB → KB)"),
+                    description = EprintLang.t(
+                        "Real binary-search KB compression: Extreme (150-200 KB), Balanced (≤300 KB), High HD (500 KB-1 MB), or exact custom Target KB.",
+                        "सटीक KB कंप्रेस: Extreme (150-200 KB), Balanced (≤300 KB), High HD (500 KB-1 MB), या मनचाहा Target KB।"
+                    ),
                     onPick = { pdfPicker.launch(arrayOf("application/pdf")) }
                 )
             } else {

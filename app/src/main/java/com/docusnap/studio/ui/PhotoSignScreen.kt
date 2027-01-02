@@ -256,6 +256,7 @@ fun PhotoSignScreen(onBack: () -> Unit) {
 
     var photoBmp by remember { mutableStateOf<Bitmap?>(null) }
     var signBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var sourcePhotoName by remember { mutableStateOf("") }
     var layout by remember { mutableStateOf(SignJoinLayout.STANDARD) }
     var cleanSign by remember { mutableStateOf(true) }
     var inkBoost by remember { mutableIntStateOf(1) } // 0 = Natural, 1 = Bold, 2 = Extra
@@ -274,14 +275,21 @@ fun PhotoSignScreen(onBack: () -> Unit) {
         if (uri != null) {
             scope.launch(Dispatchers.IO) {
                 try {
+                    val name = PdfToolHelper.queryName(ctx, uri, "Photo.jpg")
                     val bmp = loadBitmap(ctx, uri, 2200)
                     withContext(Dispatchers.Main) {
                         photoBmp = bmp
+                        sourcePhotoName = name
                         zoom = 1f; pan = Offset.Zero
+                    }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) {
+                        EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
                     }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
-                        EprintNotifier.notifyError("Cannot open photo")
+                        EprintNotifier.notifyError(EprintLang.t("Cannot open photo", "फ़ोटो खुल नहीं सकी"))
                     }
                 }
             }
@@ -297,9 +305,14 @@ fun PhotoSignScreen(onBack: () -> Unit) {
                         signBmp = bmp
                         zoom = 1f; pan = Offset.Zero
                     }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) {
+                        EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                    }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
-                        EprintNotifier.notifyError("Cannot open sign")
+                        EprintNotifier.notifyError(EprintLang.t("Cannot open sign", "हस्ताक्षर खुल नहीं सके"))
                     }
                 }
             }
@@ -334,17 +347,18 @@ fun PhotoSignScreen(onBack: () -> Unit) {
     fun saveOutput() {
         val res = compressed ?: return
         isBusy = true
+        val outName = PdfToolHelper.buildCleanOutputName(sourcePhotoName, "Sign", res.format.ext, fallbackBase = "Photo")
         scope.launch(Dispatchers.IO) {
             try {
-                val uri = KbResizerEngine.saveCompressedImage(ctx, res, prefix = "Photo_Sign")
+                val uri = KbResizerEngine.saveCompressedImage(ctx, res, outputName = outName)
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintNotifier.notifyImageSaved(savedUri = uri, mime = res.format.mime)
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Save failed")
+                    EprintNotifier.notifyError(EprintLang.t("Save failed", "सेव नहीं हुआ"))
                 }
             }
         }
@@ -376,7 +390,7 @@ fun PhotoSignScreen(onBack: () -> Unit) {
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("Photo + Sign Joiner", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                Text(EprintLang.t("Photo + Sign Joiner", "फ़ोटो + साइन जॉइनर"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
                 val res = compressed
                 if (res != null) {
                     Text(
@@ -426,9 +440,12 @@ fun PhotoSignScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.ViewAgenda, null, tint = Color.White, modifier = Modifier.size(38.dp))
                     }
-                    Text("Sarkari Photo + Sign Strip", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(EprintLang.t("Sarkari Photo + Sign Strip", "सरकारी फ़ोटो + साइन स्ट्रिप"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "Join passport photo & clean dark-ink signature into one crisp JPG under exact KB (20 / 30 / 50 / 100 KB).",
+                        EprintLang.t(
+                            "Join passport photo & clean dark-ink signature into one crisp JPG under exact KB (20 / 30 / 50 / 100 KB).",
+                            "पासपोर्ट फ़ोटो और साफ़ डार्क-इंक हस्ताक्षर को सटीक KB (20 / 30 / 50 / 100 KB) में एक ही JPG में जोड़ें।"
+                        ),
                         color = Color(0xFF94A3B8),
                         fontSize = 12.5.sp,
                         textAlign = TextAlign.Center
@@ -442,7 +459,7 @@ fun PhotoSignScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.Person, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Add Photo", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                            Text(EprintLang.t("Add Photo", "फ़ोटो जोड़ें"), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                         }
                         OutlinedButton(
                             onClick = { signPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
@@ -453,7 +470,7 @@ fun PhotoSignScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.Draw, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Add Sign", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                            Text(EprintLang.t("Add Sign", "साइन जोड़ें"), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                         }
                     }
                 }

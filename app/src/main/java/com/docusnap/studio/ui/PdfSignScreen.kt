@@ -147,6 +147,8 @@ fun PdfSignScreen(onBack: () -> Unit) {
                 val (unlocked, count) = PdfToolHelper.openOrUnlock(ctx, file, password)
                 val bmp = PdfToolHelper.renderPage(unlocked, 0, maxSide = 1600, forPrint = true)
                 withContext(Dispatchers.Main) {
+                    val prevReady = readyFile
+                    val prevLocked = lockedTempFile
                     readyFile = unlocked
                     fileName = name
                     pageCount = count
@@ -154,20 +156,32 @@ fun PdfSignScreen(onBack: () -> Unit) {
                     pageBmp = bmp
                     zoom = 1f; pan = Offset.Zero
                     showUnlockDialog = false; unlockError = null; lockedTempFile = null
+                    if (prevReady != null && prevReady != unlocked) prevReady.delete()
+                    if (prevLocked != null && prevLocked != unlocked) prevLocked.delete()
+                    if (file != unlocked) file.delete()
                     isBusy = false
                     EprintHaptics.confirm(view)
                 }
             } catch (_: PdfPasswordRequiredException) {
                 withContext(Dispatchers.Main) {
+                    val prevLocked = lockedTempFile
+                    if (prevLocked != null && prevLocked != file) prevLocked.delete()
                     isBusy = false; lockedTempFile = file; fileName = name; unlockError = null; showUnlockDialog = true
                 }
             } catch (_: PdfWrongPasswordException) {
                 withContext(Dispatchers.Main) {
-                    isBusy = false; unlockError = "Wrong password — try again"; showUnlockDialog = true
+                    isBusy = false; unlockError = EprintLang.t("Wrong password — try again", "गलत पासवर्ड — फिर प्रयास करें"); showUnlockDialog = true
+                }
+            } catch (_: OutOfMemoryError) {
+                if (file != readyFile && file != lockedTempFile) file.delete()
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError(EprintLang.t("PDF too large for memory", "PDF मेमोरी के लिए बहुत बड़ी है"))
                 }
             } catch (_: Exception) {
+                if (file != readyFile && file != lockedTempFile) file.delete()
                 withContext(Dispatchers.Main) {
-                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError("Cannot open PDF")
+                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError(EprintLang.t("Cannot open PDF", "PDF खुल नहीं सकी"))
                 }
             }
         }
@@ -181,8 +195,11 @@ fun PdfSignScreen(onBack: () -> Unit) {
                     val name = PdfToolHelper.queryName(ctx, uri, "Document.pdf")
                     val tmp = PdfToolHelper.copyToCache(ctx, uri, "sign")
                     withContext(Dispatchers.Main) { ingest(tmp, name, null) }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है")) }
                 } catch (_: Exception) {
-                    withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Cannot read PDF") }
+                    withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Cannot read PDF", "PDF पढ़ी नहीं जा सकी")) }
                 }
             }
         }
@@ -198,8 +215,11 @@ fun PdfSignScreen(onBack: () -> Unit) {
                         signBmp = clean
                         EprintHaptics.confirm(view)
                     }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) { EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है")) }
                 } catch (_: Exception) {
-                    withContext(Dispatchers.Main) { EprintNotifier.notifyError("Cannot load signature") }
+                    withContext(Dispatchers.Main) { EprintNotifier.notifyError(EprintLang.t("Cannot load signature", "हस्ताक्षर लोड नहीं हुए")) }
                 }
             }
         }
@@ -244,23 +264,30 @@ fun PdfSignScreen(onBack: () -> Unit) {
 
     fun saveOutput() {
         if (readyFile == null || signBmp == null) {
-            EprintNotifier.notifyError("Draw or pick a signature")
+            EprintNotifier.notifyError(EprintLang.t("Draw or pick a signature", "पहले हस्ताक्षर बनाएँ या चुनें"))
             return
         }
         isBusy = true
         busyLabel = "Embedding lossless signature..."
         scope.launch(Dispatchers.IO) {
+            var out: File? = null
             try {
-                val out = buildSignedPdfToCache()
+                val ready = buildSignedPdfToCache()
+                out = ready
                 val outName = PdfToolHelper.buildCleanOutputName(fileName, "Signed", "pdf")
-                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, outName)
+                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, ready, outName)
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
                     EprintNotifier.notifyPdfSaved(savedUri = uri)
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है")) }
             } catch (_: Exception) {
-                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Save failed") }
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Save failed", "सेव नहीं हुआ")) }
+            } finally {
+                out?.delete()
             }
         }
     }
@@ -270,15 +297,22 @@ fun PdfSignScreen(onBack: () -> Unit) {
         isBusy = true
         busyLabel = "Preparing signed PDF..."
         scope.launch(Dispatchers.IO) {
+            var out: File? = null
             try {
-                val out = buildSignedPdfToCache()
+                val ready = buildSignedPdfToCache()
+                out = ready
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
-                    EprintShareHelper.shareCacheFile(ctx, out, "application/pdf", "Share Signed PDF")
+                    EprintShareHelper.shareCacheFile(ctx, ready, "application/pdf", "Share Signed PDF")
                 }
+            } catch (_: OutOfMemoryError) {
+                out?.delete()
+                System.gc()
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है")) }
             } catch (_: Exception) {
-                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Share failed") }
+                out?.delete()
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Share failed", "शेयर नहीं हुआ")) }
             }
         }
     }
@@ -293,19 +327,22 @@ fun PdfSignScreen(onBack: () -> Unit) {
             .navigationBarsPadding()
     ) {
         PdfToolTopBar(
-            title = "Sign PDF",
+            title = EprintLang.t("Sign PDF", "PDF पर साइन करें"),
             subtitle = if (readyFile != null) {
-                "Page ${pageIdx + 1}/$pageCount • Lossless vector overlay"
-            } else "Draw or import signature onto any PDF",
+                EprintLang.t(
+                    "Page ${pageIdx + 1}/$pageCount • Lossless vector overlay",
+                    "पेज ${pageIdx + 1}/$pageCount • लॉसलेस वेक्टर ओवरले"
+                )
+            } else EprintLang.t("Draw or import signature onto any PDF", "किसी भी PDF पर हस्ताक्षर बनाएँ या लगाएँ"),
             onBack = onBack,
             trailing = {
                 if (readyFile != null && pageCount > 1) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        IconButton(onClick = { if (!isBusy && pageIdx > 0) loadPage(readyFile!!, pageIdx - 1) }, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { if (!isBusy && pageIdx > 0) readyFile?.let { loadPage(it, pageIdx - 1) } }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Default.ChevronLeft, null, tint = Color.White)
                         }
                         Text("${pageIdx + 1}/$pageCount", color = Color(0xFF2DD4BF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = { if (!isBusy && pageIdx < pageCount - 1) loadPage(readyFile!!, pageIdx + 1) }, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { if (!isBusy && pageIdx < pageCount - 1) readyFile?.let { loadPage(it, pageIdx + 1) } }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Default.ChevronRight, null, tint = Color.White)
                         }
                     }
@@ -322,8 +359,11 @@ fun PdfSignScreen(onBack: () -> Unit) {
                 PdfEmptyPicker(
                     icon = Icons.Default.Draw,
                     gradient = listOf(Color(0xFF2563EB), Color(0xFF1D4ED8)),
-                    heading = "Sign Any PDF (Lossless)",
-                    description = "Draw with finger or pick a signature photo, drag/resize/rotate anywhere, and embed onto original vector PDF.",
+                    heading = EprintLang.t("Sign Any PDF (Lossless)", "किसी भी PDF पर साइन करें"),
+                    description = EprintLang.t(
+                        "Draw with finger or pick a signature photo, drag/resize/rotate anywhere, and embed onto original vector PDF.",
+                        "उंगली से साइन बनाएँ या फ़ोटो चुनें, कहीं भी घुमाएँ/बड़ा-छोटा करें और मूल PDF पर लॉसलेस जोड़ें।"
+                    ),
                     onPick = { pdfPicker.launch(arrayOf("application/pdf")) }
                 )
             } else {

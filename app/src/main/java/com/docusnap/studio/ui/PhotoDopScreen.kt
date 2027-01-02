@@ -239,6 +239,7 @@ fun PhotoDopScreen(onBack: () -> Unit) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    var sourcePhotoName by remember { mutableStateOf("") }
 
     val dateFormatted = remember(pickedDay, pickedMonth, pickedYear, useSlashDate, showDate) {
         if (showDate) formatDopDate(pickedDay, pickedMonth, pickedYear, useSlashDate) else ""
@@ -247,14 +248,21 @@ fun PhotoDopScreen(onBack: () -> Unit) {
     fun loadPickedUri(uri: Uri) {
         scope.launch(Dispatchers.IO) {
             try {
+                val name = PdfToolHelper.queryName(ctx, uri, "Photo.jpg")
                 val bmp = loadBitmap(ctx, uri, 2200)
                 withContext(Dispatchers.Main) {
                     photoBmp = bmp
+                    sourcePhotoName = name
                     zoom = 1f; pan = Offset.Zero
+                }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
                 }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
-                    EprintNotifier.notifyError("Cannot open photo")
+                    EprintNotifier.notifyError(EprintLang.t("Cannot open photo", "फ़ोटो खुल नहीं सकी"))
                 }
             }
         }
@@ -276,7 +284,7 @@ fun PhotoDopScreen(onBack: () -> Unit) {
             cameraUri = uri
             cameraLauncher.launch(uri)
         } catch (_: Exception) {
-            EprintNotifier.notifyError("Camera unavailable")
+            EprintNotifier.notifyError(EprintLang.t("Camera unavailable", "कैमरा उपलब्ध नहीं"))
         }
     }
 
@@ -331,17 +339,18 @@ fun PhotoDopScreen(onBack: () -> Unit) {
     fun saveOutput() {
         val res = compressed ?: return
         isBusy = true
+        val outName = PdfToolHelper.buildCleanOutputName(sourcePhotoName, "DOP", res.format.ext, fallbackBase = "Photo")
         scope.launch(Dispatchers.IO) {
             try {
-                val uri = KbResizerEngine.saveCompressedImage(ctx, res, prefix = "Photo_DOP")
+                val uri = KbResizerEngine.saveCompressedImage(ctx, res, outputName = outName)
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintNotifier.notifyImageSaved(savedUri = uri, mime = res.format.mime)
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Save failed")
+                    EprintNotifier.notifyError(EprintLang.t("Save failed", "सेव नहीं हुआ"))
                 }
             }
         }
@@ -373,7 +382,7 @@ fun PhotoDopScreen(onBack: () -> Unit) {
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("Photo + Name & DOP", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                Text(EprintLang.t("Photo + Name & DOP", "फ़ोटो + नाम व तारीख़"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
                 val res = compressed
                 if (res != null) {
                     Text(
@@ -423,9 +432,12 @@ fun PhotoDopScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.PersonPin, null, tint = Color.White, modifier = Modifier.size(38.dp))
                     }
-                    Text("Name & Date of Photo (DOP)", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(EprintLang.t("Name & Date of Photo (DOP)", "फ़ोटो पर नाम व तारीख़ (DOP)"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "Add a crisp SSC / Railway / Agniveer style white Name & Date strip below your passport photo with exact KB output.",
+                        EprintLang.t(
+                            "Add a crisp SSC / Railway / Agniveer style white Name & Date strip below your passport photo with exact KB output.",
+                            "अपनी पासपोर्ट फ़ोटो के नीचे SSC / Railway / Agniveer जैसी साफ़ नाम और तारीख़ (DOP) पट्टी जोड़ें।"
+                        ),
                         color = Color(0xFF94A3B8),
                         fontSize = 12.5.sp,
                         textAlign = TextAlign.Center
@@ -439,7 +451,7 @@ fun PhotoDopScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.width(7.dp))
-                            Text("Add Gallery", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(EprintLang.t("Add Gallery", "गैलरी से चुनें"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                         OutlinedButton(
                             onClick = { launchCamera() },
@@ -450,7 +462,7 @@ fun PhotoDopScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.CameraAlt, null, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.width(7.dp))
-                            Text("Camera", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(EprintLang.t("Camera", "कैमरा"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                     }
                 }

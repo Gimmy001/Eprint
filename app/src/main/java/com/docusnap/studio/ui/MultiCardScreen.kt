@@ -414,14 +414,17 @@ fun MultiCardScreen(onBack: () -> Unit) {
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "Multi-Card Sheet",
+                    EprintLang.t("Multi-Card Sheet", "मल्टी-कार्ड शीट"),
                     color = Color.White,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 15.sp,
                     maxLines = 1
                 )
                 Text(
-                    "Page ${safeSheetIdx + 1}/${sheets.size}  •  ${rows.size}/$MAX_MULTI_DOCS Docs  •  ${if (largeFill) "Large" else "CR-80"}",
+                    EprintLang.t(
+                        "Page ${safeSheetIdx + 1}/${sheets.size}  •  ${rows.size}/$MAX_MULTI_DOCS Docs  •  ${if (largeFill) "Large" else "CR-80"}",
+                        "पेज ${safeSheetIdx + 1}/${sheets.size}  •  ${rows.size}/$MAX_MULTI_DOCS कार्ड  •  ${if (largeFill) "बड़ा" else "CR-80"}"
+                    ),
                     color = Color(0xFF2DD4BF),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -476,9 +479,12 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.GridView, null, tint = Color.White, modifier = Modifier.size(38.dp))
                     }
-                    Text("Multiple IDs on One A4", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(EprintLang.t("Multiple IDs on One A4", "एक A4 शीट पर कई ID कार्ड"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "Place up to 4 Front+Back documents (Aadhaar, PAN, Voter, DL) on a single 300 DPI A4 sheet with invisible Photoshop-style magnetic snap guides.",
+                        EprintLang.t(
+                            "Place up to 4 Front+Back documents (Aadhaar, PAN, Voter, DL) on a single 300 DPI A4 sheet with invisible Photoshop-style magnetic snap guides.",
+                            "एक ही 300 DPI A4 शीट पर 4 फ्रंट+बैक कार्ड (आधार, PAN, वोटर, DL) मैग्नेटिक स्नैप गाइड के साथ सजाकर प्रिंट करें।"
+                        ),
                         color = Color(0xFF94A3B8),
                         fontSize = 12.5.sp,
                         textAlign = TextAlign.Center
@@ -491,7 +497,7 @@ fun MultiCardScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.AddCircleOutline, null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Add First Document", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(EprintLang.t("Add First Document", "पहला कार्ड जोड़ें"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
             } else {

@@ -670,7 +670,7 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("Free Crop & Rotate", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                Text(EprintLang.t("Free Crop & Rotate", "फ़्री क्रॉप और रोटेट"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
                 if (bmp != null) {
                     Text(
                         "${outWpx}×${outHpx} px • ${aspect.label} • ${totalDisplayRot}°" +
@@ -721,9 +721,12 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.CropRotate, null, tint = Color.White, modifier = Modifier.size(38.dp))
                     }
-                    Text("Crop, Rotate & Perspective", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(EprintLang.t("Crop, Rotate & Perspective", "क्रॉप, रोटेट और पर्सपेक्टिव"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "Gallery-style 3D Straighten, Vertical & Horizontal tilt (zero white corners), exact A4 300 DPI crop & crisp lossless save.",
+                        EprintLang.t(
+                            "Gallery-style 3D Straighten, Vertical & Horizontal tilt (zero white corners), exact A4 300 DPI crop & crisp lossless save.",
+                            "गैलरी-स्टाइल 3D सीधा करें, वर्टिकल/हॉरिज़ॉन्टल टिल्ट, सटीक A4 300 DPI क्रॉप और शार्प सेव।"
+                        ),
                         color = Color(0xFF94A3B8),
                         fontSize = 12.5.sp,
                         textAlign = TextAlign.Center
@@ -737,7 +740,7 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.width(7.dp))
-                            Text("Gallery", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(EprintLang.t("Gallery", "गैलरी"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                         OutlinedButton(
                             onClick = { launchCamera() },
@@ -748,7 +751,7 @@ fun FreeCropRotateScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.CameraAlt, null, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.width(7.dp))
-                            Text("Camera", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(EprintLang.t("Camera", "कैमरा"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                     }
                 }

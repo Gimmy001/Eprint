@@ -443,7 +443,7 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "Page No. & Watermark",
+                    EprintLang.t("Page No. & Watermark", "पेज नं. और वॉटरमार्क"),
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.5.sp,
@@ -451,7 +451,10 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    if (readyFile != null) "Pg ${pageIdx + 1}/$pageCount • Lossless vector overlay" else "Add watermark & page numbers",
+                    if (readyFile != null) EprintLang.t(
+                        "Pg ${pageIdx + 1}/$pageCount • Lossless vector overlay",
+                        "पेज ${pageIdx + 1}/$pageCount • लॉसलेस वेक्टर ओवरले"
+                    ) else EprintLang.t("Add watermark & page numbers", "वॉटरमार्क और पेज नंबर जोड़ें"),
                     color = Color(0xFF2DD4BF),
                     fontSize = 9.5.sp,
                     maxLines = 1,
@@ -530,8 +533,11 @@ fun PdfWatermarkScreen(onBack: () -> Unit) {
                 PdfEmptyPicker(
                     icon = Icons.Default.TextFields,
                     gradient = listOf(Color(0xFF6366F1), Color(0xFF4F46E5)),
-                    heading = "Watermark & Page Numbers",
-                    description = "Stamp crisp watermarks (-45° to +45° live rotate + full color wheel) and vector page numbers onto every page.",
+                    heading = EprintLang.t("Watermark & Page Numbers", "वॉटरमार्क और पेज नंबर"),
+                    description = EprintLang.t(
+                        "Stamp crisp watermarks (-45° to +45° live rotate + full color wheel) and vector page numbers onto every page.",
+                        "हर पेज पर शार्प वॉटरमार्क (-45° से +45° लाइव रोटेट + कलर व्हील) और वेक्टर पेज नंबर लगाएँ।"
+                    ),
                     onPick = { pdfPicker.launch(arrayOf("application/pdf")) }
                 )
             } else {

@@ -177,7 +177,8 @@ private fun App(
                     cards = cards,
                     onPick = { slot = it; picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
                     onScan = { slot = it; pendingScanSlot = it; scan() },
-                    onBack = { activeTool = "home" }
+                    onBack = { activeTool = "home" },
+                    title = EprintLang.t("ID Card A4 Print", "ID कार्ड A4 प्रिंट")
                 )
             }
         }

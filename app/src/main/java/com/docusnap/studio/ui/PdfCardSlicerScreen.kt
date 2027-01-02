@@ -318,7 +318,12 @@ fun PdfCardSlicerScreen(
             }
 
             if (pageBmp == null) {
-                Text(cardType.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                val localizedTitle = when (cardType) {
+                    SlicerCardType.AADHAAR -> EprintLang.t("e-Aadhaar Slicer", "ई-आधार स्लाइसर")
+                    SlicerCardType.PAN -> EprintLang.t("e-PAN Card Slicer", "ई-पैन कार्ड स्लाइसर")
+                    SlicerCardType.VOTER -> EprintLang.t("e-Voter Slicer", "ई-वोटर स्लाइसर")
+                }
+                Text(localizedTitle, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
             } else {
                 // Front / Back switch pills
                 Row(
@@ -392,6 +397,25 @@ fun PdfCardSlicerScreen(
         ) {
             val bmp = pageBmp
             if (bmp == null) {
+                val localizedTitle = when (cardType) {
+                    SlicerCardType.AADHAAR -> EprintLang.t("e-Aadhaar Slicer", "ई-आधार स्लाइसर")
+                    SlicerCardType.PAN -> EprintLang.t("e-PAN Card Slicer", "ई-पैन कार्ड स्लाइसर")
+                    SlicerCardType.VOTER -> EprintLang.t("e-Voter Slicer", "ई-वोटर स्लाइसर")
+                }
+                val localizedDesc = when (cardType) {
+                    SlicerCardType.AADHAAR -> EprintLang.t(
+                        "Auto-snap bottom Front & Back cards from UIDAI e-Aadhaar PDF (unlocks password too).",
+                        "UIDAI ई-आधार PDF से नीचे के फ्रंट व बैक कार्ड ऑटो-कट करें (पासवर्ड अनलॉक सहित)।"
+                    )
+                    SlicerCardType.PAN -> EprintLang.t(
+                        "Auto-snap cut-out Front & Back PAN cards from NSDL / UTIITSL e-PAN PDF.",
+                        "NSDL / UTIITSL e-PAN PDF से फ्रंट व बैक PAN कार्ड ऑटो-कट करें।"
+                    )
+                    SlicerCardType.VOTER -> EprintLang.t(
+                        "Auto-snap upper Front & Back EPIC cards from e-Voter PDF with crisp corners.",
+                        "ई-वोटर PDF से फ्रंट व बैक EPIC कार्ड साफ़ किनारों के साथ ऑटो-कट करें।"
+                    )
+                }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -414,9 +438,9 @@ fun PdfCardSlicerScreen(
                             modifier = Modifier.size(40.dp)
                         )
                     }
-                    Text(cardType.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(localizedTitle, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        cardType.description,
+                        localizedDesc,
                         color = Color(0xFF94A3B8),
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center
@@ -430,7 +454,7 @@ fun PdfCardSlicerScreen(
                         ) {
                             Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Select PDF", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(EprintLang.t("Select PDF", "PDF चुनें"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                         OutlinedButton(
                             onClick = { imgPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
@@ -441,7 +465,7 @@ fun PdfCardSlicerScreen(
                         ) {
                             Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(7.dp))
-                            Text("Image", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(EprintLang.t("Image", "फ़ोटो"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                     }
                 }

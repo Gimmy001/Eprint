@@ -371,7 +371,7 @@ fun BgRemoverScreen(onBack: () -> Unit) {
 
                 if (workingBitmap == null) {
                     Text(
-                        "Pro BG Eraser",
+                        EprintLang.t("Pro BG Eraser", "प्रो BG इरेज़र"),
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
@@ -471,9 +471,12 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.AutoFixHigh, null, tint = Color.White, modifier = Modifier.size(40.dp))
                     }
-                    Text("Pro BG Eraser", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(EprintLang.t("Pro BG Eraser", "प्रो BG इरेज़र"), color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "Pick any portrait or product photo. Edit freely with Auto Color, edge-smart Magic, smooth Manual, Repair, optional 1-tap AI Auto, and final Smooth Edge (0–5).",
+                        EprintLang.t(
+                            "Pick any portrait or product photo. Edit freely with Auto Color, edge-smart Magic, smooth Manual, Repair, optional 1-tap AI Auto, and final Smooth Edge (0–5).",
+                            "कोई भी फ़ोटो चुनें। ऑटो कलर, मैजिक, स्मूद मैनुअल, रिपेयर, 1-टैप AI ऑटो और स्मूद एज (0–5) से बैकग्राउंड हटाएँ।"
+                        ),
                         color = Color(0xFF94A3B8),
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center
@@ -486,7 +489,7 @@ fun BgRemoverScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Add Gallery", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(EprintLang.t("Add Gallery", "गैलरी से चुनें"), fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                 }
             } else if (isSmoothStep) {

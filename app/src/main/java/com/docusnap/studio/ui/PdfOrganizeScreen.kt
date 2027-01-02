@@ -80,6 +80,8 @@ fun PdfOrganizeScreen(onBack: () -> Unit) {
                     if (bmp != null) list.add(OrganizePageItem(i, bmp, 0))
                 }
                 withContext(Dispatchers.Main) {
+                    val prevReady = readyFile
+                    val prevLocked = lockedTempFile
                     readyFile = unlocked
                     fileName = name
                     origTotal = count
@@ -87,21 +89,33 @@ fun PdfOrganizeScreen(onBack: () -> Unit) {
                     originalOrder = list
                     selectedPos = 0
                     showUnlockDialog = false; unlockError = null; lockedTempFile = null
+                    if (prevReady != null && prevReady != unlocked) prevReady.delete()
+                    if (prevLocked != null && prevLocked != unlocked) prevLocked.delete()
+                    if (file != unlocked) file.delete()
                     isBusy = false
                     EprintHaptics.confirm(view)
                     if (count > 60) EprintNotifier.notifyInfo("First 60 of $count pages shown")
                 }
             } catch (_: PdfPasswordRequiredException) {
                 withContext(Dispatchers.Main) {
+                    val prevLocked = lockedTempFile
+                    if (prevLocked != null && prevLocked != file) prevLocked.delete()
                     isBusy = false; lockedTempFile = file; fileName = name; unlockError = null; showUnlockDialog = true
                 }
             } catch (_: PdfWrongPasswordException) {
                 withContext(Dispatchers.Main) {
-                    isBusy = false; unlockError = "Wrong password — try again"; showUnlockDialog = true
+                    isBusy = false; unlockError = EprintLang.t("Wrong password — try again", "गलत पासवर्ड — फिर प्रयास करें"); showUnlockDialog = true
+                }
+            } catch (_: OutOfMemoryError) {
+                if (file != readyFile && file != lockedTempFile) file.delete()
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError(EprintLang.t("PDF too large for memory", "PDF मेमोरी के लिए बहुत बड़ी है"))
                 }
             } catch (_: Exception) {
+                if (file != readyFile && file != lockedTempFile) file.delete()
                 withContext(Dispatchers.Main) {
-                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError("Cannot open PDF")
+                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError(EprintLang.t("Cannot open PDF", "PDF खुल नहीं सकी"))
                 }
             }
         }
@@ -115,8 +129,11 @@ fun PdfOrganizeScreen(onBack: () -> Unit) {
                     val name = PdfToolHelper.queryName(ctx, uri, "Document.pdf")
                     val tmp = PdfToolHelper.copyToCache(ctx, uri, "org")
                     withContext(Dispatchers.Main) { ingest(tmp, name, null) }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है")) }
                 } catch (_: Exception) {
-                    withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Cannot read PDF") }
+                    withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Cannot read PDF", "PDF पढ़ी नहीं जा सकी")) }
                 }
             }
         }
@@ -148,17 +165,24 @@ fun PdfOrganizeScreen(onBack: () -> Unit) {
         isBusy = true
         busyLabel = "Saving lossless PDF..."
         scope.launch(Dispatchers.IO) {
+            var out: File? = null
             try {
-                val out = buildOrganizedPdfToCache()
+                val ready = buildOrganizedPdfToCache()
+                out = ready
                 val outName = PdfToolHelper.buildCleanOutputName(fileName, "Organized", "pdf")
-                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, outName)
+                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, ready, outName)
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
                     EprintNotifier.notifyPdfSaved(savedUri = uri)
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है")) }
             } catch (_: Exception) {
-                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Save failed") }
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Save failed", "सेव नहीं हुआ")) }
+            } finally {
+                out?.delete()
             }
         }
     }
@@ -168,15 +192,22 @@ fun PdfOrganizeScreen(onBack: () -> Unit) {
         isBusy = true
         busyLabel = "Preparing PDF..."
         scope.launch(Dispatchers.IO) {
+            var out: File? = null
             try {
-                val out = buildOrganizedPdfToCache()
+                val ready = buildOrganizedPdfToCache()
+                out = ready
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
-                    EprintShareHelper.shareCacheFile(ctx, out, "application/pdf", "Share Organized PDF")
+                    EprintShareHelper.shareCacheFile(ctx, ready, "application/pdf", "Share Organized PDF")
                 }
+            } catch (_: OutOfMemoryError) {
+                out?.delete()
+                System.gc()
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है")) }
             } catch (_: Exception) {
-                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Share failed") }
+                out?.delete()
+                withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Share failed", "शेयर नहीं हुआ")) }
             }
         }
     }
@@ -193,8 +224,10 @@ fun PdfOrganizeScreen(onBack: () -> Unit) {
             .navigationBarsPadding()
     ) {
         PdfToolTopBar(
-            title = "Rotate & Reorder",
-            subtitle = if (readyFile != null) "${pages.size} page(s) • Lossless vector" else "Turn, sort or remove PDF pages",
+            title = EprintLang.t("Rotate & Reorder", "पेज रोटेट व क्रम"),
+            subtitle = if (readyFile != null) {
+                EprintLang.t("${pages.size} page(s) • Lossless vector", "${pages.size} पेज • लॉसलेस वेक्टर")
+            } else EprintLang.t("Turn, sort or remove PDF pages", "पेज घुमाएँ, क्रम बदलें या हटाएँ"),
             onBack = onBack
         )
 
@@ -206,8 +239,11 @@ fun PdfOrganizeScreen(onBack: () -> Unit) {
                 PdfEmptyPicker(
                     icon = Icons.Default.RotateRight,
                     gradient = listOf(Color(0xFFB45309), Color(0xFF92400E)),
-                    heading = "Rotate, Reorder & Delete",
-                    description = "Tap any page to rotate 90° left/right, move earlier/later, or delete — 100% lossless vector PDF.",
+                    heading = EprintLang.t("Rotate, Reorder & Delete", "पेज घुमाएँ, सजाएँ और हटाएँ"),
+                    description = EprintLang.t(
+                        "Tap any page to rotate 90° left/right, move earlier/later, or delete — 100% lossless vector PDF.",
+                        "किसी भी पेज पर टैप करके 90° बाएँ/दाएँ घुमाएँ, क्रम आगे-पीछे करें या हटाएँ — 100% लॉसलेस PDF।"
+                    ),
                     onPick = { pdfPicker.launch(arrayOf("application/pdf")) }
                 )
             } else {

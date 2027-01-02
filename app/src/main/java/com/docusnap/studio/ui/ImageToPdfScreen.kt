@@ -292,10 +292,13 @@ fun ImageToPdfScreen(onBack: () -> Unit) {
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("Image to PDF", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                Text(EprintLang.t("Image to PDF", "इमेज से PDF"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
                 if (items.isNotEmpty()) {
                     Text(
-                        "${items.size} page(s) • ${pageMode.label} • ${if (highQuality) "HD" else "Balanced"}",
+                        EprintLang.t(
+                            "${items.size} page(s) • ${pageMode.label} • ${if (highQuality) "HD" else "Balanced"}",
+                            "${items.size} पेज • ${pageMode.label} • ${if (highQuality) "HD" else "सामान्य"}"
+                        ),
                         color = Color(0xFF2DD4BF),
                         fontSize = 10.sp
                     )
@@ -326,9 +329,12 @@ fun ImageToPdfScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.PictureAsPdf, null, tint = Color.White, modifier = Modifier.size(38.dp))
                     }
-                    Text("Images to HD A4 PDF", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(EprintLang.t("Images to HD A4 PDF", "फ़ोटो से HD A4 PDF"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "Pick up to 30 photos, reorder pages, choose A4 portrait/landscape or fit-to-photo, and export a crisp PDF.",
+                        EprintLang.t(
+                            "Pick up to 30 photos, reorder pages, choose A4 portrait/landscape or fit-to-photo, and export a crisp PDF.",
+                            "30 फ़ोटो तक चुनें, क्रम बदलें, A4 पोर्ट्रेट/लैंडस्केप या फ़िट चुनें और साफ़ HD PDF बनाएँ।"
+                        ),
                         color = Color(0xFF94A3B8),
                         fontSize = 12.5.sp,
                         textAlign = TextAlign.Center
@@ -341,7 +347,7 @@ fun ImageToPdfScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Select Photos", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(EprintLang.t("Select Photos", "फ़ोटो चुनें"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
             } else {

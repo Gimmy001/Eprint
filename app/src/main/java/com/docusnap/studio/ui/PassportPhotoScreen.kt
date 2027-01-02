@@ -621,7 +621,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                 Column {
                     Text(
                         when {
-                            originalPhoto == null -> "Passport Photo + BG"
+                            originalPhoto == null -> EprintLang.t("Passport Photo + BG", "पासपोर्ट फ़ोटो + BG")
                             step == PassportStep.EDIT -> "BG & Enhance"
                             step == PassportStep.CROP -> "Crop Photo"
                             else -> "Print Sheet"
@@ -772,9 +772,12 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.Face, null, tint = Color.White, modifier = Modifier.size(42.dp))
                     }
-                    Text("Passport Photo Studio", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(EprintLang.t("Passport Photo Studio", "पासपोर्ट फ़ोटो स्टूडियो"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "1-tap AI BG remove, Smooth Edge (0–5), Photo Enhance, custom BG & Border stroke, exact W/H crop, and 300–1200 DPI A4 (6/row) & 4×6 (5/row) sheets.",
+                        EprintLang.t(
+                            "1-tap AI BG remove, Smooth Edge (0–5), Photo Enhance, custom BG & Border stroke, exact W/H crop, and 300–1200 DPI A4 (6/row) & 4×6 (5/row) sheets.",
+                            "1-टैप AI BG रिमूव, स्मूद एज (0–5), फ़ोटो एन्हांस, बैकग्राउंड रंग, बॉर्डर, सटीक साइज़ और 300–1200 DPI A4 व 4×6 प्रिंट शीट।"
+                        ),
                         color = Color(0xFF94A3B8),
                         fontSize = 12.5.sp,
                         textAlign = TextAlign.Center
@@ -788,7 +791,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Add Gallery", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(EprintLang.t("Add Gallery", "गैलरी से चुनें"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                         OutlinedButton(
                             onClick = { launchCamera() },
@@ -799,7 +802,7 @@ fun PassportPhotoScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.CameraAlt, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(7.dp))
-                            Text("Camera", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(EprintLang.t("Camera", "कैमरा"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                     }
                 }

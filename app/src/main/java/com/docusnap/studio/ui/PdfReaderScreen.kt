@@ -94,26 +94,40 @@ fun PdfReaderScreen(onBack: () -> Unit) {
                 val (unlocked, count) = PdfToolHelper.openOrUnlock(ctx, file, password)
                 val sz = unlocked.length()
                 withContext(Dispatchers.Main) {
+                    val prevReady = readyFile
+                    val prevLocked = lockedTempFile
                     readyFile = unlocked
                     fileName = name
                     pageCount = count
                     fileSize = sz
                     zoom = 1f; pan = Offset.Zero
                     showUnlockDialog = false; unlockError = null; lockedTempFile = null
+                    if (prevReady != null && prevReady != unlocked) prevReady.delete()
+                    if (prevLocked != null && prevLocked != unlocked) prevLocked.delete()
+                    if (file != unlocked) file.delete()
                     isBusy = false
                     EprintHaptics.confirm(view)
                 }
             } catch (_: PdfPasswordRequiredException) {
                 withContext(Dispatchers.Main) {
+                    val prevLocked = lockedTempFile
+                    if (prevLocked != null && prevLocked != file) prevLocked.delete()
                     isBusy = false; lockedTempFile = file; fileName = name; unlockError = null; showUnlockDialog = true
                 }
             } catch (_: PdfWrongPasswordException) {
                 withContext(Dispatchers.Main) {
-                    isBusy = false; unlockError = "Wrong password — try again"; showUnlockDialog = true
+                    isBusy = false; unlockError = EprintLang.t("Wrong password — try again", "गलत पासवर्ड — फिर प्रयास करें"); showUnlockDialog = true
+                }
+            } catch (_: OutOfMemoryError) {
+                if (file != readyFile && file != lockedTempFile) file.delete()
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError(EprintLang.t("PDF too large for memory", "PDF मेमोरी के लिए बहुत बड़ी है"))
                 }
             } catch (_: Exception) {
+                if (file != readyFile && file != lockedTempFile) file.delete()
                 withContext(Dispatchers.Main) {
-                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError("Cannot open PDF")
+                    isBusy = false; showUnlockDialog = false; EprintNotifier.notifyError(EprintLang.t("Cannot open PDF", "PDF खुल नहीं सकी"))
                 }
             }
         }
@@ -127,8 +141,11 @@ fun PdfReaderScreen(onBack: () -> Unit) {
                     val name = PdfToolHelper.queryName(ctx, uri, "Document.pdf")
                     val tmp = PdfToolHelper.copyToCache(ctx, uri, "read")
                     withContext(Dispatchers.Main) { ingest(tmp, name, null) }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है")) }
                 } catch (_: Exception) {
-                    withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError("Cannot read PDF") }
+                    withContext(Dispatchers.Main) { isBusy = false; EprintNotifier.notifyError(EprintLang.t("Cannot read PDF", "PDF पढ़ी नहीं जा सकी")) }
                 }
             }
         }
@@ -146,10 +163,13 @@ fun PdfReaderScreen(onBack: () -> Unit) {
             .navigationBarsPadding()
     ) {
         PdfToolTopBar(
-            title = if (fileName.isNotEmpty()) fileName else "Fast PDF Reader",
+            title = if (fileName.isNotEmpty()) fileName else EprintLang.t("Fast PDF Reader", "फ़ास्ट PDF रीडर"),
             subtitle = if (readyFile != null) {
-                "Page $currentPageNum / $pageCount • ${PdfToolHelper.formatSize(fileSize)} • ${(zoom * 100).roundToInt()}%"
-            } else "Fast offline viewer with zoom & night mode",
+                EprintLang.t(
+                    "Page $currentPageNum / $pageCount • ${PdfToolHelper.formatSize(fileSize)} • ${(zoom * 100).roundToInt()}%",
+                    "पेज $currentPageNum / $pageCount • ${PdfToolHelper.formatSize(fileSize)} • ${(zoom * 100).roundToInt()}%"
+                )
+            } else EprintLang.t("Fast offline viewer with zoom & night mode", "ज़ूम और नाइट मोड के साथ ऑफ़लाइन PDF रीडर"),
             onBack = onBack,
             trailing = {
                 if (readyFile != null) {
@@ -188,8 +208,11 @@ fun PdfReaderScreen(onBack: () -> Unit) {
                 PdfEmptyPicker(
                     icon = Icons.Default.MenuBook,
                     gradient = listOf(Color(0xFF0F766E), Color(0xFF0D9488)),
-                    heading = "Fast Offline PDF Reader",
-                    description = "Open any PDF (even password-locked e-Aadhaar/PAN), read smoothly with pinch-zoom, jump to page, and night mode.",
+                    heading = EprintLang.t("Fast Offline PDF Reader", "फ़ास्ट ऑफ़लाइन PDF रीडर"),
+                    description = EprintLang.t(
+                        "Open any PDF (even password-locked e-Aadhaar/PAN), read smoothly with pinch-zoom, jump to page, and night mode.",
+                        "कोई भी PDF (पासवर्ड वाली ई-आधार/PAN सहित) खोलें, ज़ूम, पेज जंप और नाइट मोड के साथ आराम से पढ़ें।"
+                    ),
                     onPick = { pdfPicker.launch(arrayOf("application/pdf")) }
                 )
             } else {

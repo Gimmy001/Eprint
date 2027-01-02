@@ -89,6 +89,8 @@ fun PdfSecurityScreen(mode: PdfSecurityMode, onBack: () -> Unit) {
                 val pv = PdfToolHelper.renderPage(unlocked, 0, maxSide = 1280, forPrint = true)
                 val sz = unlocked.length()
                 withContext(Dispatchers.Main) {
+                    val prevReady = readyFile
+                    val prevLocked = lockedTempFile
                     readyFile = unlocked
                     fileName = name
                     pageCount = count
@@ -98,15 +100,20 @@ fun PdfSecurityScreen(mode: PdfSecurityMode, onBack: () -> Unit) {
                     showUnlockDialog = false
                     unlockError = null
                     lockedTempFile = null
+                    if (prevReady != null && prevReady != unlocked) prevReady.delete()
+                    if (prevLocked != null && prevLocked != unlocked) prevLocked.delete()
+                    if (file != unlocked) file.delete()
                     zoom = 1f; pan = Offset.Zero
                     isBusy = false
                     EprintHaptics.confirm(view)
                     if (mode == PdfSecurityMode.UNLOCK && password.isNullOrEmpty()) {
-                        EprintNotifier.notifyInfo("PDF is already unlocked")
+                        EprintNotifier.notifyInfo(EprintLang.t("PDF is already unlocked", "PDF पहले से अनलॉक है"))
                     }
                 }
             } catch (_: PdfPasswordRequiredException) {
                 withContext(Dispatchers.Main) {
+                    val prevLocked = lockedTempFile
+                    if (prevLocked != null && prevLocked != file) prevLocked.delete()
                     isBusy = false
                     lockedTempFile = file
                     fileName = name
@@ -116,14 +123,23 @@ fun PdfSecurityScreen(mode: PdfSecurityMode, onBack: () -> Unit) {
             } catch (_: PdfWrongPasswordException) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    unlockError = "Wrong password — try again"
+                    unlockError = EprintLang.t("Wrong password — try again", "गलत पासवर्ड — फिर प्रयास करें")
                     showUnlockDialog = true
                 }
-            } catch (_: Exception) {
+            } catch (_: OutOfMemoryError) {
+                if (file != readyFile && file != lockedTempFile) file.delete()
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     showUnlockDialog = false
-                    EprintNotifier.notifyError("Cannot open PDF")
+                    EprintNotifier.notifyError(EprintLang.t("PDF too large for memory", "PDF मेमोरी के लिए बहुत बड़ी है"))
+                }
+            } catch (_: Exception) {
+                if (file != readyFile && file != lockedTempFile) file.delete()
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    showUnlockDialog = false
+                    EprintNotifier.notifyError(EprintLang.t("Cannot open PDF", "PDF खुल नहीं सकी"))
                 }
             }
         }
@@ -138,10 +154,16 @@ fun PdfSecurityScreen(mode: PdfSecurityMode, onBack: () -> Unit) {
                     val name = PdfToolHelper.queryName(ctx, uri, "Document.pdf")
                     val tmp = PdfToolHelper.copyToCache(ctx, uri, "sec")
                     withContext(Dispatchers.Main) { ingest(tmp, name, null) }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) {
+                        isBusy = false
+                        EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                    }
                 } catch (_: Exception) {
                     withContext(Dispatchers.Main) {
                         isBusy = false
-                        EprintNotifier.notifyError("Cannot read PDF")
+                        EprintNotifier.notifyError(EprintLang.t("Cannot read PDF", "PDF पढ़ी नहीं जा सकी"))
                     }
                 }
             }
@@ -188,30 +210,40 @@ fun PdfSecurityScreen(mode: PdfSecurityMode, onBack: () -> Unit) {
     fun saveOutput() {
         if (!canSave) {
             if (mode == PdfSecurityMode.PROTECT && newPassword.trim() != confirmPassword.trim()) {
-                EprintNotifier.notifyError("Passwords don't match")
+                EprintNotifier.notifyError(EprintLang.t("Passwords don't match", "पासवर्ड मेल नहीं खाते"))
             } else if (mode == PdfSecurityMode.PROTECT) {
-                EprintNotifier.notifyError("Enter password first")
+                EprintNotifier.notifyError(EprintLang.t("Enter password first", "पहले पासवर्ड लिखें"))
             }
             return
         }
         isBusy = true
         busyLabel = if (mode == PdfSecurityMode.UNLOCK) "Saving unlocked PDF..." else "Encrypting PDF..."
         scope.launch(Dispatchers.IO) {
+            var out: File? = null
             try {
-                val out = buildOutputToCache()
+                val ready = buildOutputToCache()
+                out = ready
                 val suffix = if (mode == PdfSecurityMode.UNLOCK) "Unlocked" else "Protected"
                 val label = PdfToolHelper.buildCleanOutputName(fileName, suffix, "pdf")
-                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, out, label)
+                val uri = PdfToolHelper.savePdfFileToDownloads(ctx, ready, label)
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
                     EprintNotifier.notifyPdfSaved(savedUri = uri)
                 }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Export failed")
+                    EprintNotifier.notifyError(EprintLang.t("Export failed", "सेव नहीं हुआ"))
                 }
+            } finally {
+                out?.delete()
             }
         }
     }
@@ -221,17 +253,27 @@ fun PdfSecurityScreen(mode: PdfSecurityMode, onBack: () -> Unit) {
         isBusy = true
         busyLabel = "Preparing PDF..."
         scope.launch(Dispatchers.IO) {
+            var out: File? = null
             try {
-                val out = buildOutputToCache()
+                val ready = buildOutputToCache()
+                out = ready
                 withContext(Dispatchers.Main) {
                     isBusy = false
                     EprintHaptics.confirm(view)
-                    EprintShareHelper.shareCacheFile(ctx, out, "application/pdf", "Share PDF")
+                    EprintShareHelper.shareCacheFile(ctx, ready, "application/pdf", "Share PDF")
                 }
-            } catch (_: Exception) {
+            } catch (_: OutOfMemoryError) {
+                out?.delete()
+                System.gc()
                 withContext(Dispatchers.Main) {
                     isBusy = false
-                    EprintNotifier.notifyError("Share failed")
+                    EprintNotifier.notifyError(EprintLang.t("Not enough memory", "मेमोरी कम है"))
+                }
+            } catch (_: Exception) {
+                out?.delete()
+                withContext(Dispatchers.Main) {
+                    isBusy = false
+                    EprintNotifier.notifyError(EprintLang.t("Share failed", "शेयर नहीं हुआ"))
                 }
             }
         }
@@ -247,11 +289,15 @@ fun PdfSecurityScreen(mode: PdfSecurityMode, onBack: () -> Unit) {
             .navigationBarsPadding()
     ) {
         PdfToolTopBar(
-            title = if (mode == PdfSecurityMode.UNLOCK) "Unlock PDF" else "Protect PDF",
+            title = if (mode == PdfSecurityMode.UNLOCK) EprintLang.t("Unlock PDF", "PDF अनलॉक करें") else EprintLang.t("Protect PDF", "PDF लॉक करें"),
             subtitle = if (readyFile != null) {
-                "$pageCount page(s) • ${PdfToolHelper.formatSize(fileSizeBytes)} • Lossless vector"
+                EprintLang.t(
+                    "$pageCount page(s) • ${PdfToolHelper.formatSize(fileSizeBytes)} • Lossless vector",
+                    "$pageCount पेज • ${PdfToolHelper.formatSize(fileSizeBytes)} • लॉसलेस वेक्टर"
+                )
             } else {
-                if (mode == PdfSecurityMode.UNLOCK) "Remove password permanently" else "Encrypt with password (128-bit)"
+                if (mode == PdfSecurityMode.UNLOCK) EprintLang.t("Remove password permanently", "पासवर्ड हमेशा के लिए हटाएँ")
+                else EprintLang.t("Encrypt with password (128-bit)", "पासवर्ड से सुरक्षित करें (128-bit)")
             },
             onBack = onBack
         )
@@ -266,11 +312,18 @@ fun PdfSecurityScreen(mode: PdfSecurityMode, onBack: () -> Unit) {
                     icon = if (mode == PdfSecurityMode.UNLOCK) Icons.Default.LockOpen else Icons.Default.Lock,
                     gradient = if (mode == PdfSecurityMode.UNLOCK) listOf(Color(0xFFF59E0B), Color(0xFFD97706))
                     else listOf(Color(0xFFD97706), Color(0xFFB45309)),
-                    heading = if (mode == PdfSecurityMode.UNLOCK) "Remove PDF Password" else "Lock PDF with Password",
+                    heading = if (mode == PdfSecurityMode.UNLOCK) EprintLang.t("Remove PDF Password", "PDF का पासवर्ड हटाएँ")
+                    else EprintLang.t("Lock PDF with Password", "PDF पर पासवर्ड लगाएँ"),
                     description = if (mode == PdfSecurityMode.UNLOCK) {
-                        "Open any password-locked e-Aadhaar, PAN, or bank PDF and save a 100% lossless unlocked copy."
+                        EprintLang.t(
+                            "Open any password-locked e-Aadhaar, PAN, or bank PDF and save a 100% lossless unlocked copy.",
+                            "किसी भी पासवर्ड वाली ई-आधार, PAN या बैंक PDF को खोलकर बिना क्वालिटी घटाए अनलॉक सेव करें।"
+                        )
                     } else {
-                        "Set a strong password and print/copy permissions. Zero quality loss — original vectors untouched."
+                        EprintLang.t(
+                            "Set a strong password and print/copy permissions. Zero quality loss — original vectors untouched.",
+                            "मज़बूत पासवर्ड और प्रिंट/कॉपी अनुमति सेट करें। क्वालिटी बिल्कुल कम नहीं होगी।"
+                        )
                     },
                     onPick = { pdfPicker.launch(arrayOf("application/pdf")) }
                 )

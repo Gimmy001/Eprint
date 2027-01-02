@@ -1564,7 +1564,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Text("Edit PDF", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(EprintLang.t("Edit PDF", "PDF एडिट करें"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     if (readyFile != null) {
                         val modeTag = when (barMode) {
@@ -1686,7 +1686,7 @@ fun PdfEditScreen(onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Select PDF", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(EprintLang.t("Select PDF", "PDF चुनें"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
             } else {

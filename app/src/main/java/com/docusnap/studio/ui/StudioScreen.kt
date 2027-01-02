@@ -230,7 +230,7 @@ fun StudioScreen(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
-                                                text = "$side Card",
+                                                text = if (i == 0) EprintLang.t("Front Card", "फ़्रंट कार्ड") else EprintLang.t("Back Card", "बैक कार्ड"),
                                                 style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                                             )
                                         }
@@ -239,7 +239,7 @@ fun StudioScreen(
                                             color = if (hasCard) Color(0xFF10B981).copy(alpha = 0.18f) else colors.outline.copy(alpha = 0.16f)
                                         ) {
                                             Text(
-                                                text = if (hasCard) "Added ✓" else "Empty",
+                                                text = if (hasCard) EprintLang.t("Added ✓", "जुड़ गया ✓") else EprintLang.t("Empty", "खाली"),
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (hasCard) Color(0xFF10B981) else colors.onSurfaceVariant,
@@ -263,7 +263,7 @@ fun StudioScreen(
                                         ) {
                                             Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
                                             Spacer(Modifier.width(5.dp))
-                                            Text("Add Gallery", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(EprintLang.t("Add Gallery", "गैलरी से चुनें"), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         OutlinedButton(
                                             onClick = { onScan(i) },
@@ -275,7 +275,7 @@ fun StudioScreen(
                                         ) {
                                             Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(15.dp))
                                             Spacer(Modifier.width(5.dp))
-                                            Text("Auto Scan", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(EprintLang.t("Auto Scan", "ऑटो स्कैन"), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }

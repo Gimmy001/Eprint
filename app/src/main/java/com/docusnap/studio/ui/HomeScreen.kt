@@ -3,13 +3,15 @@ package com.docusnap.studio.ui
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.MediaStore
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,7 +33,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,43 +51,48 @@ data class EprintTool(
     val icon: ImageVector,
     val iconColor: Color,
     val isLive: Boolean = false,
-    val isHot: Boolean = false
-)
+    val isHot: Boolean = false,
+    val titleHi: String = title,
+    val subtitleHi: String = subtitle
+) {
+    fun displayTitle(): String = EprintLang.t(title, titleHi)
+    fun displaySubtitle(): String = EprintLang.t(subtitle, subtitleHi)
+}
 
 private val eprintTools = listOf(
     // CSC & Print Studio
-    EprintTool("id_card_a4", "ID Card A4 Print", "Crop, scan & 300 DPI A4", "CSC & Print Studio", Icons.Default.Badge, Color(0xFF0F766E), isLive = true),
-    EprintTool("eaadhaar_slicer", "e-Aadhaar Slicer", "Auto-snap bottom front/back", "CSC & Print Studio", Icons.Default.ContentCut, Color(0xFF0891B2), isLive = true),
-    EprintTool("epan_slicer", "e-PAN Card Slicer", "Crop NSDL / UTI e-PAN PDF", "CSC & Print Studio", Icons.Default.CreditCard, Color(0xFF0284C7), isLive = true),
-    EprintTool("evoter_slicer", "e-Voter Slicer", "Auto-snap e-EPIC cards", "CSC & Print Studio", Icons.Default.HowToVote, Color(0xFF0F766E), isLive = true),
-    EprintTool("multi_card", "Multi-Card Sheet", "Up to 4 IDs on one A4", "CSC & Print Studio", Icons.Default.GridView, Color(0xFF0D9488), isLive = true),
-    EprintTool("xerox_clean", "Xerox B&W Cleaner", "Clean faded scans & shadows", "CSC & Print Studio", Icons.Default.AutoFixHigh, Color(0xFF475569)),
-    EprintTool("bill_maker", "Bill / Receipt Maker", "Clean A4 invoice PDF", "CSC & Print Studio", Icons.Default.ReceiptLong, Color(0xFF16A34A)),
+    EprintTool("id_card_a4", "ID Card A4 Print", "Crop, scan & 300 DPI A4", "CSC & Print Studio", Icons.Default.Badge, Color(0xFF0F766E), isLive = true, titleHi = "ID कार्ड A4 प्रिंट", subtitleHi = "क्रॉप, स्कैन व 300 DPI A4"),
+    EprintTool("eaadhaar_slicer", "e-Aadhaar Slicer", "Auto-snap bottom front/back", "CSC & Print Studio", Icons.Default.ContentCut, Color(0xFF0891B2), isLive = true, titleHi = "ई-आधार स्लाइसर", subtitleHi = "ऑटो फ्रंट/बैक कार्ड कट"),
+    EprintTool("epan_slicer", "e-PAN Card Slicer", "Crop NSDL / UTI e-PAN PDF", "CSC & Print Studio", Icons.Default.CreditCard, Color(0xFF0284C7), isLive = true, titleHi = "ई-पैन कार्ड स्लाइसर", subtitleHi = "NSDL / UTI e-PAN क्रॉप"),
+    EprintTool("evoter_slicer", "e-Voter Slicer", "Auto-snap e-EPIC cards", "CSC & Print Studio", Icons.Default.HowToVote, Color(0xFF0F766E), isLive = true, titleHi = "ई-वोटर स्लाइसर", subtitleHi = "ऑटो e-EPIC कार्ड कट"),
+    EprintTool("multi_card", "Multi-Card Sheet", "Up to 4 IDs on one A4", "CSC & Print Studio", Icons.Default.GridView, Color(0xFF0D9488), isLive = true, titleHi = "मल्टी-कार्ड शीट", subtitleHi = "एक A4 पर 4 ID कार्ड"),
+    EprintTool("xerox_clean", "Xerox B&W Cleaner", "Clean faded scans & shadows", "CSC & Print Studio", Icons.Default.AutoFixHigh, Color(0xFF475569), titleHi = "ज़ेरॉक्स B&W क्लीनर", subtitleHi = "धुंधले स्कैन साफ़ करें"),
+    EprintTool("bill_maker", "Bill / Receipt Maker", "Clean A4 invoice PDF", "CSC & Print Studio", Icons.Default.ReceiptLong, Color(0xFF16A34A), titleHi = "बिल / रसीद मेकर", subtitleHi = "साफ़ A4 इनवॉइस PDF"),
 
     // Photo & Form Studio
-    EprintTool("bg_eraser", "Pro BG Eraser", "AI • Magic • Manual cutout", "Photo & Form Studio", Icons.Default.AutoAwesome, Color(0xFFFF6B35), isLive = true),
-    EprintTool("passport_photo", "Passport Photo + BG", "6/row A4 & 5/row 4×6 grid", "Photo & Form Studio", Icons.Default.Face, Color(0xFFE11D48), isLive = true),
-    EprintTool("kb_resizer", "Photo Resizer & Compress", "MB to KB • HD sharp quality", "Photo & Form Studio", Icons.Default.PhotoSizeSelectLarge, Color(0xFF06B6D4), isLive = true),
-    EprintTool("photo_sign", "Photo + Sign Joiner", "Sarkari exam form strip", "Photo & Form Studio", Icons.Default.ViewAgenda, Color(0xFF10B981), isLive = true),
-    EprintTool("photo_dop", "Photo + Name & DOP", "Add name & date strip", "Photo & Form Studio", Icons.Default.PersonPin, Color(0xFFEC4899), isLive = true),
-    EprintTool("crop_rotate", "Free Crop & Rotate", "Pinch zoom, flip & ratios", "Photo & Form Studio", Icons.Default.CropRotate, Color(0xFF0EA5E9), isLive = true),
-    EprintTool("convert_exif", "Convert & EXIF Clean", "JPG/PNG/WebP & strip GPS", "Photo & Form Studio", Icons.Default.Transform, Color(0xFF9333EA)),
-    EprintTool("qr_studio", "QR Code Studio", "Generate & live camera scan", "Photo & Form Studio", Icons.Default.QrCode2, Color(0xFF8B5CF6)),
+    EprintTool("bg_eraser", "Pro BG Eraser", "AI • Magic • Manual cutout", "Photo & Form Studio", Icons.Default.AutoAwesome, Color(0xFFFF6B35), isLive = true, titleHi = "प्रो BG इरेज़र", subtitleHi = "AI • मैजिक • मैनुअल कट"),
+    EprintTool("passport_photo", "Passport Photo + BG", "6/row A4 & 5/row 4×6 grid", "Photo & Form Studio", Icons.Default.Face, Color(0xFFE11D48), isLive = true, titleHi = "पासपोर्ट फ़ोटो + BG", subtitleHi = "A4 और 4×6 ग्रिड शीट"),
+    EprintTool("kb_resizer", "Photo Resizer & Compress", "MB to KB • HD sharp quality", "Photo & Form Studio", Icons.Default.PhotoSizeSelectLarge, Color(0xFF06B6D4), isLive = true, titleHi = "फ़ोटो रीसाइज़र व कंप्रेस", subtitleHi = "MB से KB • HD क्वालिटी"),
+    EprintTool("photo_sign", "Photo + Sign Joiner", "Sarkari exam form strip", "Photo & Form Studio", Icons.Default.ViewAgenda, Color(0xFF10B981), isLive = true, titleHi = "फ़ोटो + साइन जॉइनर", subtitleHi = "सरकारी फ़ॉर्म स्ट्रिप"),
+    EprintTool("photo_dop", "Photo + Name & DOP", "Add name & date strip", "Photo & Form Studio", Icons.Default.PersonPin, Color(0xFFEC4899), isLive = true, titleHi = "फ़ोटो + नाम व तारीख़", subtitleHi = "नाम और DOP स्ट्रिप जोड़ें"),
+    EprintTool("crop_rotate", "Free Crop & Rotate", "Pinch zoom, flip & ratios", "Photo & Form Studio", Icons.Default.CropRotate, Color(0xFF0EA5E9), isLive = true, titleHi = "फ़्री क्रॉप और रोटेट", subtitleHi = "ज़ूम, फ्लिप और रेशियो"),
+    EprintTool("convert_exif", "Convert & EXIF Clean", "JPG/PNG/WebP & strip GPS", "Photo & Form Studio", Icons.Default.Transform, Color(0xFF9333EA), titleHi = "कन्वर्ट व EXIF क्लीन", subtitleHi = "फ़ॉर्मेट बदलें व GPS हटाएँ"),
+    EprintTool("qr_studio", "QR Code Studio", "Generate & live camera scan", "Photo & Form Studio", Icons.Default.QrCode2, Color(0xFF8B5CF6), titleHi = "QR कोड स्टूडियो", subtitleHi = "QR बनाएँ और स्कैन करें"),
 
     // PDF Suite
-    EprintTool("pdf_edit", "Edit PDF (Text & Patch)", "Offline Hindi/EN/Math • AI Guard", "PDF Suite", Icons.Default.EditNote, Color(0xFFEF4444), isLive = true, isHot = true),
-    EprintTool("pdf_unlock", "Unlock PDF", "Remove e-Aadhaar password", "PDF Suite", Icons.Default.LockOpen, Color(0xFFF59E0B), isLive = true),
-    EprintTool("pdf_lock", "Protect PDF", "Encrypt with password", "PDF Suite", Icons.Default.Lock, Color(0xFFD97706), isLive = true),
-    EprintTool("pdf_compress", "Compress PDF", "Vector-sharp smaller size", "PDF Suite", Icons.Default.Compress, Color(0xFFEF4444), isLive = true),
-    EprintTool("img_to_pdf", "Image to PDF", "HD lossless A4 PDF builder", "PDF Suite", Icons.Default.PictureAsPdf, Color(0xFFDC2626), isLive = true),
-    EprintTool("pdf_to_img", "PDF to HD Images", "Export 300–1200 DPI pages", "PDF Suite", Icons.Default.Image, Color(0xFFE11D48), isLive = true),
-    EprintTool("pdf_merge", "Merge PDFs", "Combine & reorder PDFs", "PDF Suite", Icons.Default.CallMerge, Color(0xFFEA580C), isLive = true),
-    EprintTool("pdf_split", "Split / Extract", "Save selected pages", "PDF Suite", Icons.Default.CallSplit, Color(0xFFF97316), isLive = true),
-    EprintTool("pdf_sign", "Sign PDF", "Pad, resize, rotate & place", "PDF Suite", Icons.Default.Draw, Color(0xFF2563EB), isLive = true),
-    EprintTool("pdf_redact", "Mask & Blur Your Documents", "Auto & manual blur/pixelate/white", "PDF Suite", Icons.Default.Security, Color(0xFF00B894), isLive = true),
-    EprintTool("pdf_rotate", "Rotate & Reorder", "Turn, sort or drop pages", "PDF Suite", Icons.Default.RotateRight, Color(0xFFB45309), isLive = true),
-    EprintTool("pdf_watermark", "Page No. & Watermark", "Number pages & text mark", "PDF Suite", Icons.Default.TextFields, Color(0xFF6366F1), isLive = true),
-    EprintTool("pdf_reader", "Fast PDF Reader", "Open, zoom & read PDFs", "PDF Suite", Icons.Default.MenuBook, Color(0xFF0F766E), isLive = true)
+    EprintTool("pdf_edit", "Edit PDF (Text & Patch)", "Offline Hindi/EN/Math • AI Guard", "PDF Suite", Icons.Default.EditNote, Color(0xFFEF4444), isLive = true, isHot = true, titleHi = "PDF एडिट (टेक्स्ट व पैच)", subtitleHi = "ऑफ़लाइन हिंदी/EN • AI गार्ड"),
+    EprintTool("pdf_unlock", "Unlock PDF", "Remove e-Aadhaar password", "PDF Suite", Icons.Default.LockOpen, Color(0xFFF59E0B), isLive = true, titleHi = "PDF अनलॉक करें", subtitleHi = "पासवर्ड हमेशा के लिए हटाएँ"),
+    EprintTool("pdf_lock", "Protect PDF", "Encrypt with password", "PDF Suite", Icons.Default.Lock, Color(0xFFD97706), isLive = true, titleHi = "PDF लॉक करें", subtitleHi = "पासवर्ड से सुरक्षित करें"),
+    EprintTool("pdf_compress", "Compress PDF", "Vector-sharp smaller size", "PDF Suite", Icons.Default.Compress, Color(0xFFEF4444), isLive = true, titleHi = "PDF कंप्रेस करें", subtitleHi = "MB से सटीक KB साइज़"),
+    EprintTool("img_to_pdf", "Image to PDF", "HD lossless A4 PDF builder", "PDF Suite", Icons.Default.PictureAsPdf, Color(0xFFDC2626), isLive = true, titleHi = "इमेज से PDF", subtitleHi = "HD लॉसलेस A4 PDF"),
+    EprintTool("pdf_to_img", "PDF to HD Images", "Export 300–1200 DPI pages", "PDF Suite", Icons.Default.Image, Color(0xFFE11D48), isLive = true, titleHi = "PDF से HD इमेज", subtitleHi = "300–1200 DPI एक्सपोर्ट"),
+    EprintTool("pdf_merge", "Merge PDFs", "Combine & reorder PDFs", "PDF Suite", Icons.Default.CallMerge, Color(0xFFEA580C), isLive = true, titleHi = "PDF मर्ज करें", subtitleHi = "कई PDF एक साथ जोड़ें"),
+    EprintTool("pdf_split", "Split / Extract", "Save selected pages", "PDF Suite", Icons.Default.CallSplit, Color(0xFFF97316), isLive = true, titleHi = "PDF स्प्लिट / निकालें", subtitleHi = "चुने हुए पेज अलग करें"),
+    EprintTool("pdf_sign", "Sign PDF", "Pad, resize, rotate & place", "PDF Suite", Icons.Default.Draw, Color(0xFF2563EB), isLive = true, titleHi = "PDF पर साइन करें", subtitleHi = "हस्ताक्षर बनाकर लगाएँ"),
+    EprintTool("pdf_redact", "Mask & Blur Your Documents", "Auto & manual blur/pixelate/white", "PDF Suite", Icons.Default.Security, Color(0xFF00B894), isLive = true, titleHi = "डॉक्यूमेंट मास्क व ब्लर", subtitleHi = "ऑटो/मैनुअल गोपनीयता ब्लर"),
+    EprintTool("pdf_rotate", "Rotate & Reorder", "Turn, sort or drop pages", "PDF Suite", Icons.Default.RotateRight, Color(0xFFB45309), isLive = true, titleHi = "पेज रोटेट व क्रम", subtitleHi = "पेज घुमाएँ, हटाएँ या सजाएँ"),
+    EprintTool("pdf_watermark", "Page No. & Watermark", "Number pages & text mark", "PDF Suite", Icons.Default.TextFields, Color(0xFF6366F1), isLive = true, titleHi = "पेज नं. और वॉटरमार्क", subtitleHi = "पेज नंबर व टेक्स्ट मार्क"),
+    EprintTool("pdf_reader", "Fast PDF Reader", "Open, zoom & read PDFs", "PDF Suite", Icons.Default.MenuBook, Color(0xFF0F766E), isLive = true, titleHi = "फ़ास्ट PDF रीडर", subtitleHi = "तेज़ी से खोलें, ज़ूम व पढ़ें")
 )
 
 private val categoryOrder = listOf("CSC & Print Studio", "Photo & Form Studio", "PDF Suite")
@@ -147,7 +156,8 @@ private data class SavedDoc(
     val uri: Uri,
     val name: String,
     val mime: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val dateAddedSec: Long = 0L
 )
 
 @Composable
@@ -230,6 +240,8 @@ fun HomeScreen(
                     else eprintTools.filter {
                         it.title.lowercase().contains(q) ||
                             it.subtitle.lowercase().contains(q) ||
+                            it.titleHi.lowercase().contains(q) ||
+                            it.subtitleHi.lowercase().contains(q) ||
                             it.category.lowercase().contains(q)
                     }
                 }
@@ -356,10 +368,10 @@ fun HomeScreen(
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Box(Modifier.fillMaxSize().background(glossySheenLive))
-                                                    Icon(tool.icon, tool.title, tint = Color.White, modifier = Modifier.size(18.dp))
+                                                    Icon(tool.icon, tool.displayTitle(), tint = Color.White, modifier = Modifier.size(18.dp))
                                                 }
                                                 Text(
-                                                    text = tool.title,
+                                                    text = tool.displayTitle(),
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = colors.onSurface,
@@ -459,7 +471,7 @@ private fun ToolCardRow(
                                     .fillMaxSize()
                                     .background(if (tool.isLive) glossySheenLive else glossySheenSoon)
                             )
-                            Icon(tool.icon, contentDescription = tool.title, tint = Color.White, modifier = Modifier.size(21.dp))
+                            Icon(tool.icon, contentDescription = tool.displayTitle(), tint = Color.White, modifier = Modifier.size(21.dp))
                         }
                         if (!tool.isLive) {
                             Box(
@@ -468,7 +480,7 @@ private fun ToolCardRow(
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = "Soon",
+                                    text = EprintLang.t("Soon", "जल्द"),
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -491,7 +503,7 @@ private fun ToolCardRow(
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = tool.title,
+                        text = tool.displayTitle(),
                         fontSize = 13.sp,
                         lineHeight = 15.5.sp,
                         fontWeight = FontWeight.Bold,
@@ -501,7 +513,7 @@ private fun ToolCardRow(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = tool.subtitle,
+                        text = tool.displaySubtitle(),
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -759,19 +771,47 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
         mutableStateOf(prefs.getStringSet("hidden_my_files", emptySet())?.toSet() ?: emptySet())
     }
     var docs by remember { mutableStateOf<List<SavedDoc>>(emptyList()) }
+    var fileFilter by rememberSaveable { mutableIntStateOf(0) } // 0 = All, 1 = PDF, 2 = Images
+    var query by rememberSaveable { mutableStateOf("") }
+    var hiddenCountExisting by remember { mutableIntStateOf(0) }
+
     LaunchedEffect(hiddenUris) {
         val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             loadSavedEprintDocs(ctx, hiddenUris)
         }
-        docs = loaded
+        docs = loaded.first
+        hiddenCountExisting = loaded.second.size
+        // Prune stale URIs that no longer exist on disk so SharedPreferences stays tiny
+        if (loaded.second.size < hiddenUris.size) {
+            prefs.edit().putStringSet("hidden_my_files", loaded.second).apply()
+            hiddenUris = loaded.second
+        }
     }
     var showClearDialog by remember { mutableStateOf(false) }
+
+    val filteredDocs = remember(docs, fileFilter, query) {
+        val q = query.trim()
+        docs.filter { d ->
+            val passType = when (fileFilter) {
+                1 -> d.mime.contains("pdf", ignoreCase = true)
+                2 -> d.mime.startsWith("image/", ignoreCase = true)
+                else -> true
+            }
+            passType && (q.isEmpty() || d.name.contains(q, ignoreCase = true))
+        }
+    }
 
     fun hideOne(uri: Uri) {
         val updated = hiddenUris + uri.toString()
         prefs.edit().putStringSet("hidden_my_files", updated).apply()
         hiddenUris = updated
-        EprintNotifier.notifyInfo("Removed from list")
+        EprintNotifier.notifyInfo(EprintLang.t("Removed from list", "लिस्ट से हटाया गया"))
+    }
+
+    fun restoreHidden() {
+        prefs.edit().remove("hidden_my_files").apply()
+        hiddenUris = emptySet()
+        EprintNotifier.notifyInfo(EprintLang.t("All files restored", "सभी फ़ाइलें वापस आ गईं"))
     }
 
     fun clearAllFromListAndCache() {
@@ -781,8 +821,10 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
         hiddenUris = updated
         clearAppTempCache(ctx)
         showClearDialog = false
-        EprintNotifier.notifyInfo("List & cache cleared")
+        EprintNotifier.notifyInfo(EprintLang.t("List & cache cleared", "लिस्ट व कैश साफ़ हुआ"))
     }
+
+    val dateFmt = remember { java.text.SimpleDateFormat("dd MMM, hh:mm a", java.util.Locale.getDefault()) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -796,41 +838,131 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("My Files", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(EprintLang.t("My Files", "मेरी फ़ाइलें"), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "Saved PDFs & prints in Download/Eprint and Pictures/Eprint",
+                        EprintLang.t(
+                            "Saved PDFs & prints in Download/Eprint and Pictures/Eprint",
+                            "Download/Eprint और Pictures/Eprint में सेव की गई फ़ाइलें"
+                        ),
                         fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (docs.isNotEmpty()) {
-                    Surface(
-                        onClick = { showClearDialog = true },
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFEF4444).copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f))
-                    ) {
-                        Box(Modifier.padding(9.dp), contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Default.DeleteSweep,
-                                contentDescription = "Clear all from list & cache",
-                                tint = Color(0xFFEF4444),
-                                modifier = Modifier.size(20.dp)
-                            )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (hiddenCountExisting > 0) {
+                        Surface(
+                            onClick = { restoreHidden() },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF0F766E).copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, Color(0xFF2DD4BF).copy(alpha = 0.6f))
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.Restore, null, tint = Color(0xFF2DD4BF), modifier = Modifier.size(16.dp))
+                                Text(
+                                    EprintLang.t("Restore ($hiddenCountExisting)", "वापस लाएँ ($hiddenCountExisting)"),
+                                    color = Color(0xFF2DD4BF),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    if (docs.isNotEmpty()) {
+                        Surface(
+                            onClick = { showClearDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFEF4444).copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f))
+                        ) {
+                            Box(Modifier.padding(9.dp), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.DeleteSweep,
+                                    contentDescription = EprintLang.t("Clear all from list & cache", "लिस्ट व कैश साफ़ करें"),
+                                    tint = Color(0xFFEF4444),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-        if (docs.isEmpty()) {
+        if (docs.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, cardBorder)
+                    ) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = { Text(EprintLang.t("Search saved files...", "सेव फ़ाइलें खोजें..."), fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Default.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
+                            trailingIcon = {
+                                if (query.isNotEmpty()) {
+                                    IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Default.Close, "Clear", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color(0xFF2DD4BF),
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            0 to EprintLang.t("All", "सभी"),
+                            1 to "PDF",
+                            2 to EprintLang.t("Images", "फ़ोटो")
+                        ).forEach { (idx, lbl) ->
+                            val sel = fileFilter == idx
+                            Surface(
+                                onClick = { fileFilter = idx },
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (sel) Color(0xFF0F766E) else cardBg,
+                                border = BorderStroke(1.dp, if (sel) Color(0xFF2DD4BF) else cardBorder)
+                            ) {
+                                Text(
+                                    lbl,
+                                    color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (filteredDocs.isEmpty()) {
             item {
                 Surface(shape = RoundedCornerShape(14.dp), color = cardBg, border = BorderStroke(1.dp, cardBorder), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(38.dp), tint = Color(0xFF0F766E))
                         Spacer(Modifier.height(8.dp))
-                        Text("No files in list", fontWeight = FontWeight.Bold)
                         Text(
-                            "Saved files also stay safe in your Gallery & Download folder.",
+                            if (docs.isEmpty()) EprintLang.t("No files in list", "लिस्ट में कोई फ़ाइल नहीं")
+                            else EprintLang.t("No matching files", "कोई मिलती फ़ाइल नहीं"),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            EprintLang.t(
+                                "Saved files also stay safe in your Gallery & Download folder.",
+                                "सेव की गई फ़ाइलें आपकी गैलरी और डाउनलोड फ़ोल्डर में सुरक्षित रहती हैं।"
+                            ),
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -838,7 +970,15 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                 }
             }
         } else {
-            items(docs, key = { it.uri.toString() }) { doc ->
+            items(filteredDocs, key = { it.uri.toString() }) { doc ->
+                val isPdf = doc.mime.contains("pdf", ignoreCase = true)
+                val thumbBmp by produceState<Bitmap?>(initialValue = null, doc.uri) {
+                    if (!isPdf) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            loadTinyImageThumb(ctx, doc.uri, 128)
+                        }
+                    }
+                }
                 Surface(
                     onClick = {
                         try {
@@ -846,9 +986,9 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                                 setDataAndType(doc.uri, doc.mime)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                            ctx.startActivity(Intent.createChooser(intent, "Open with"))
+                            ctx.startActivity(Intent.createChooser(intent, EprintLang.t("Open with", "इससे खोलें")))
                         } catch (_: Exception) {
-                            EprintNotifier.notifyError("No app found")
+                            EprintNotifier.notifyError(EprintLang.t("No app found", "कोई ऐप नहीं मिला"))
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
@@ -857,16 +997,35 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                        Modifier.padding(start = 10.dp, top = 9.dp, bottom = 9.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            if (doc.mime.contains("pdf")) Icons.Default.PictureAsPdf else Icons.Default.Image,
-                            null,
-                            tint = if (doc.mime.contains("pdf")) Color(0xFFDC2626) else Color(0xFF0F766E),
-                            modifier = Modifier.size(28.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isPdf) Color(0xFFDC2626).copy(alpha = 0.14f) else Color(0xFF0F766E).copy(alpha = 0.14f))
+                                .border(1.dp, if (isPdf) Color(0xFFDC2626).copy(alpha = 0.35f) else Color(0xFF2DD4BF).copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val tb = thumbBmp
+                            if (tb != null && !tb.isRecycled) {
+                                Image(
+                                    bitmap = remember(tb) { tb.asImageBitmap() },
+                                    contentDescription = doc.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    if (isPdf) Icons.Default.PictureAsPdf else Icons.Default.Image,
+                                    null,
+                                    tint = if (isPdf) Color(0xFFDC2626) else Color(0xFF0F766E),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
                         Column(Modifier.weight(1f)) {
                             Text(doc.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val sizeLabel = if (doc.sizeBytes >= 1024L * 1024L) {
@@ -874,7 +1033,8 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                             } else {
                                 "${(doc.sizeBytes / 1024L).coerceAtLeast(1L)} KB"
                             }
-                            Text(sizeLabel, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val dateLabel = if (doc.dateAddedSec > 0L) " • ${dateFmt.format(java.util.Date(doc.dateAddedSec * 1000L))}" else ""
+                            Text("$sizeLabel$dateLabel", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         IconButton(
                             onClick = {
@@ -884,29 +1044,29 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                                         putExtra(Intent.EXTRA_STREAM, doc.uri)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
-                                    ctx.startActivity(Intent.createChooser(shareIntent, "Share via"))
+                                    ctx.startActivity(Intent.createChooser(shareIntent, EprintLang.t("Share via", "शेयर करें")))
                                 } catch (_: Exception) {
-                                    EprintNotifier.notifyError("Share failed")
+                                    EprintNotifier.notifyError(EprintLang.t("Share failed", "शेयर नहीं हुआ"))
                                 }
                             },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
                                 Icons.Default.Share,
-                                contentDescription = "Share file",
+                                contentDescription = EprintLang.t("Share file", "फ़ाइल शेयर करें"),
                                 tint = Color(0xFF2DD4BF),
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         IconButton(
                             onClick = { hideOne(doc.uri) },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
                                 Icons.Default.DeleteOutline,
-                                contentDescription = "Remove from list",
+                                contentDescription = EprintLang.t("Remove from list", "लिस्ट से हटाएँ"),
                                 tint = Color(0xFFEF4444).copy(alpha = 0.85f),
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -935,13 +1095,16 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        "Clear App List & Cache?",
+                        EprintLang.t("Clear App List & Cache?", "ऐप लिस्ट और कैश साफ़ करें?"),
                         color = Color.White,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 17.sp
                     )
                     Text(
-                        "This clears all items from Eprint's My Files list and frees temporary app cache.\n\nYour saved photos & PDFs in Phone Gallery and Download folder will stay 100% SAFE.",
+                        EprintLang.t(
+                            "This clears all items from Eprint's My Files list and frees temporary app cache.\n\nYour saved photos & PDFs in Phone Gallery and Download folder will stay 100% SAFE.",
+                            "यह Eprint की मेरी फ़ाइलें लिस्ट को खाली करेगा और टेम्प कैश साफ़ करेगा।\n\nआपकी गैलरी और डाउनलोड फ़ोल्डर में सेव फ़ोटो व PDF 100% सुरक्षित रहेंगे।"
+                        ),
                         color = Color(0xFFCBD5E1),
                         fontSize = 12.5.sp
                     )
@@ -955,7 +1118,7 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                             border = BorderStroke(1.dp, Color(0xFF2DD4BF).copy(alpha = 0.6f)),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Cancel", color = Color(0xFF2DD4BF), fontWeight = FontWeight.Bold)
+                            Text(EprintLang.t("Cancel", "रद्द करें"), color = Color(0xFF2DD4BF), fontWeight = FontWeight.Bold)
                         }
                         Button(
                             onClick = { clearAllFromListAndCache() },
@@ -963,12 +1126,27 @@ private fun MyEprintFilesTab(modifier: Modifier, ctx: Context, cardBg: Color, ca
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Clear All", fontWeight = FontWeight.Bold)
+                            Text(EprintLang.t("Clear All", "सब साफ़ करें"), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+private fun loadTinyImageThumb(ctx: Context, uri: Uri, reqSize: Int): Bitmap? {
+    return try {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        var sample = 1
+        while (opts.outWidth / (sample * 2) >= reqSize && opts.outHeight / (sample * 2) >= reqSize) {
+            sample *= 2
+        }
+        val decOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decOpts) }
+    } catch (_: Throwable) {
+        null
     }
 }
 
@@ -983,13 +1161,16 @@ private fun clearAppTempCache(ctx: Context) {
     } catch (_: Exception) {}
 }
 
-private fun loadSavedEprintDocs(ctx: Context, hiddenUris: Set<String> = emptySet()): List<SavedDoc> {
+/** Returns Pair(visibleDocs, stillExistingHiddenUris) so deleted MediaStore URIs are pruned automatically. */
+private fun loadSavedEprintDocs(ctx: Context, hiddenUris: Set<String> = emptySet()): Pair<List<SavedDoc>, Set<String>> {
     val results = mutableListOf<SavedDoc>()
+    val existingHidden = mutableSetOf<String>()
     val projection = arrayOf(
         MediaStore.MediaColumns._ID,
         MediaStore.MediaColumns.DISPLAY_NAME,
         MediaStore.MediaColumns.MIME_TYPE,
         MediaStore.MediaColumns.SIZE,
+        MediaStore.MediaColumns.DATE_ADDED,
         MediaStore.MediaColumns.RELATIVE_PATH
     )
     val queries = listOf(
@@ -1009,23 +1190,29 @@ private fun loadSavedEprintDocs(ctx: Context, hiddenUris: Set<String> = emptySet
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                 val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
                 val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                val dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val uri = Uri.withAppendedPath(collection, id.toString())
-                    if (uri.toString() in hiddenUris) continue
+                    val uStr = uri.toString()
+                    if (uStr in hiddenUris) {
+                        existingHidden.add(uStr)
+                        continue
+                    }
                     results.add(
                         SavedDoc(
                             uri = uri,
                             name = cursor.getString(nameCol) ?: "Saved_File",
                             mime = cursor.getString(mimeCol) ?: "application/octet-stream",
-                            sizeBytes = cursor.getLong(sizeCol)
+                            sizeBytes = cursor.getLong(sizeCol),
+                            dateAddedSec = cursor.getLong(dateCol)
                         )
                     )
                 }
             }
         } catch (_: Exception) {}
     }
-    return results
+    return results.sortedByDescending { it.dateAddedSec } to existingHidden
 }
 
 @Composable

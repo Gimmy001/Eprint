@@ -325,7 +325,7 @@ internal fun PdfEmptyPicker(
     gradient: List<Color>,
     heading: String,
     description: String,
-    buttonLabel: String = "Select PDF",
+    buttonLabel: String = EprintLang.t("Select PDF", "PDF चुनें"),
     onPick: () -> Unit
 ) {
     Column(
@@ -385,12 +385,12 @@ internal fun PdfUnlockGlassDialog(
             border = BorderStroke(1.5.dp, Color(0xFF2DD4BF))
         ) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Unlock Protected PDF", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                Text(EprintLang.t("Unlock Protected PDF", "सुरक्षित PDF अनलॉक करें"), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                 Text(fileName, color = Color(0xFF94A3B8), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 OutlinedTextField(
                     value = pw,
                     onValueChange = { pw = it },
-                    label = { Text("PDF Password", color = Color(0xFF2DD4BF)) },
+                    label = { Text(EprintLang.t("PDF Password", "PDF पासवर्ड"), color = Color(0xFF2DD4BF)) },
                     singleLine = true,
                     visualTransformation = if (showPw) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
@@ -417,7 +417,7 @@ internal fun PdfUnlockGlassDialog(
                         enabled = !isBusy,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Cancel", color = Color(0xFFCBD5E1))
+                        Text(EprintLang.t("Cancel", "रद्द करें"), color = Color(0xFFCBD5E1))
                     }
                     Button(
                         enabled = !isBusy && pw.isNotBlank(),
@@ -425,7 +425,7 @@ internal fun PdfUnlockGlassDialog(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.White),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Unlock", fontWeight = FontWeight.Bold)
+                        Text(EprintLang.t("Unlock", "अनलॉक"), fontWeight = FontWeight.Bold)
                     }
                 }
             }
